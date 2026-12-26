@@ -1,0 +1,292 @@
+// Clouder Chat: a LAN messenger. One person creates a server, the others join.
+// Messages are JSON maps: {"t": type, ...}
+
+let PORT = "5555";
+let HISTORY = "chat_history.txt";
+
+var win = 0;
+var name_box = 0;
+var host_box = 0;
+var port_box = 0;
+var host_btn = 0;
+var join_btn = 0;
+var leave_btn = 0;
+var chat = 0;
+var users = 0;
+var private_box = 0;
+var message_box = 0;
+var send_btn = 0;
+var status = 0;
+
+var server = -1;        // listening socket when we host
+var link = -1;          // connection to the server when we joined
+var clients = [];       // server only: {"sock": n, "name": ""}
+var my_name = "";
+
+fn stamp() {
+    let t = now();
+    var h = str(t[3]);
+    var m = str(t[4]);
+    if t[3] < 10 { h = "0" + h; }
+    if t[4] < 10 { m = "0" + m; }
+    return h + ":" + m;
+}
+
+fn show(text) {
+    let line = "[" + stamp() + "] " + text + "\n";
+    ui_append(chat, line);
+    append_file(HISTORY, line);
+}
+
+// a message from a socket may be anything, so check it before use
+fn text_of(m, key) {
+    if type(m) != "map" { return ""; }
+    if !has(m, key) { return ""; }
+    if type(m[key]) != "str" { return ""; }
+    return m[key];
+}
+
+fn set_online(online) {
+    ui_enable(host_btn, !online);
+    ui_enable(join_btn, !online);
+    ui_enable(name_box, !online);
+    ui_enable(host_box, !online);
+    ui_enable(port_box, !online);
+    ui_enable(leave_btn, online);
+    ui_enable(send_btn, online);
+    ui_enable(message_box, online);
+}
+
+fn refresh_users(names) {
+    ui_list_clear(users);
+    for i in 0..len(names) { ui_list_add(users, names[i]); }
+}
+
+// ---------------------------------------------------------- server side
+
+fn client_index(sock) {
+    for i in 0..len(clients) {
+        if clients[i].sock == sock { return i; }
+    }
+    return -1;
+}
+
+fn names_now() {
+    var names = [my_name];
+    for i in 0..len(clients) {
+        if clients[i].name != "" { push(names, clients[i].name); }
+    }
+    return names;
+}
+
+fn name_taken(n) {
+    let names = names_now();
+    for i in 0..len(names) {
+        if names[i] == n { return 1; }
+    }
+    return 0;
+}
+
+fn broadcast(packet) {
+    let data = json_encode(packet);
+    for i in 0..len(clients) {
+        if clients[i].name != "" { net_send(clients[i].sock, data); }
+    }
+}
+
+fn notice(text) {
+    show("* " + text);
+    broadcast(map("t", "info", "text", text));
+}
+
+fn send_users() {
+    let names = names_now();
+    broadcast(map("t", "users", "names", names));
+    refresh_users(names);
+}
+
+// deliver a message from "from"; "to" is "" for everybody
+fn route(from, to, text) {
+    let packet = map("t", "msg", "from", from, "to", to, "text", text);
+    if to == "" {
+        broadcast(packet);
+        show(from + ": " + text);
+        return 0;
+    }
+    for i in 0..len(clients) {
+        if clients[i].name == to || clients[i].name == from { net_send(clients[i].sock, json_encode(packet)); }
+    }
+    if to == my_name || from == my_name { show("(приватно) " + from + " -> " + to + ": " + text); }
+}
+
+fn server_message(sock, raw) {
+    let i = client_index(sock);
+    if i < 0 { return 0; }
+    let m = json_decode(raw);
+    let kind = text_of(m, "t");
+    if kind == "hello" && clients[i].name == "" {
+        var n = trim(text_of(m, "name"));
+        if n == "" || len(n) > 40 { n = "Гість"; }
+        while name_taken(n) { n = n + "_"; }
+        clients[i].name = n;
+        net_send(sock, json_encode(map("t", "welcome", "name", n)));
+        notice(n + " заходить у чат");
+        send_users();
+    } else if kind == "msg" && clients[i].name != "" {
+        route(clients[i].name, text_of(m, "to"), text_of(m, "text"));
+        ui_flash(win);
+    }
+}
+
+fn drop_client(sock) {
+    let i = client_index(sock);
+    if i < 0 { return 0; }
+    let n = clients[i].name;
+    remove(clients, i);
+    if n != "" {
+        notice(n + " виходить");
+        send_users();
+    }
+}
+
+// ---------------------------------------------------------- client side
+
+fn client_message(raw) {
+    let m = json_decode(raw);
+    let kind = text_of(m, "t");
+    if kind == "msg" {
+        let from = text_of(m, "from");
+        if text_of(m, "to") == "" { show(from + ": " + text_of(m, "text")); }
+        else { show("(приватно) " + from + " -> " + text_of(m, "to") + ": " + text_of(m, "text")); }
+        if from != my_name && !ui_active(win) {
+            ui_flash(win);
+            ui_notify(win, from, text_of(m, "text"));
+        }
+    } else if kind == "info" {
+        show("* " + text_of(m, "text"));
+    } else if kind == "welcome" {
+        my_name = text_of(m, "name");
+        ui_set(win, "Clouder Chat - " + my_name);
+    } else if kind == "users" {
+        if has(m, "names") && type(m.names) == "array" { refresh_users(m.names); }
+    }
+}
+
+// ---------------------------------------------------------- actions
+
+fn go_online(hosting) {
+    my_name = trim(ui_get(name_box));
+    let port = num(ui_get(port_box));
+    if my_name == "" { ui_message("Чат", "Введіть ім'я."); return 0; }
+    if port < 1 || port > 65535 { ui_message("Чат", "Порт має бути від 1 до 65535."); return 0; }
+    if hosting {
+        server = net_listen(port);
+        if server < 0 { ui_message("Чат", "Порт " + str(port) + " зайнятий."); return 0; }
+        clients = [];
+        ui_set(status, "Сервер: " + join(net_ip(), ", ") + ", порт " + str(port));
+        show("* сервер запущено");
+        send_users();
+    } else {
+        ui_set(status, "Підключення...");
+        link = net_connect(trim(ui_get(host_box)), port);
+        if link < 0 {
+            ui_set(status, "Не в мережі");
+            ui_message("Чат", "Не вдалося підключитися.");
+            return 0;
+        }
+        net_send(link, json_encode(map("t", "hello", "name", my_name)));
+        ui_set(status, "Підключено до " + ui_get(host_box));
+    }
+    ui_set(win, "Clouder Chat - " + my_name);
+    set_online(1);
+    ui_focus(message_box);
+}
+
+fn go_offline() {
+    if server >= 0 {
+        for i in 0..len(clients) { net_close(clients[i].sock); }
+        net_close(server);
+    }
+    if link >= 0 { net_close(link); }
+    server = -1;
+    link = -1;
+    clients = [];
+    ui_list_clear(users);
+    ui_set(status, "Не в мережі");
+    set_online(0);
+}
+
+fn send_message() {
+    let text = trim(ui_get(message_box));
+    if text == "" { return 0; }
+    var to = "";
+    if ui_get(private_box) {
+        to = ui_get(users);
+        if to == "" || to == my_name { ui_message("Чат", "Виберіть отримувача у списку."); return 0; }
+    }
+    if server >= 0 { route(my_name, to, text); }
+    else if link >= 0 { net_send(link, json_encode(map("t", "msg", "to", to, "text", text))); }
+    else { return 0; }
+    ui_set(message_box, "");
+    ui_focus(message_box);
+}
+
+fn build_window() {
+    win = ui_window("Clouder Chat", 760, 500);
+    ui_min_size(win, 640, 360);
+
+    ui_label(win, "Ім'я", 10, 14, 32, 20);
+    name_box = ui_input(win, env("USERNAME"), 46, 10, 110, 26);
+    ui_label(win, "Адреса", 166, 14, 52, 20);
+    host_box = ui_input(win, "127.0.0.1", 222, 10, 120, 26);
+    ui_label(win, "Порт", 352, 14, 36, 20);
+    port_box = ui_input(win, PORT, 390, 10, 56, 26);
+    host_btn = ui_button(win, "Створити", 456, 9, 90, 28);
+    join_btn = ui_button(win, "Увійти", 552, 9, 90, 28);
+    leave_btn = ui_button(win, "Вийти", 648, 9, 100, 28);
+
+    chat = ui_log(win, 10, 46, 560, 380);
+    ui_anchor(chat, "lrtb");
+    users = ui_list(win, 580, 46, 170, 350);
+    ui_anchor(users, "rtb");
+    private_box = ui_checkbox(win, "Лише вибраному", 580, 402, 170, 22);
+    ui_anchor(private_box, "rb");
+
+    message_box = ui_input(win, "", 10, 434, 640, 30);
+    ui_anchor(message_box, "lrb");
+    send_btn = ui_button(win, "Надіслати", 660, 433, 90, 32);
+    ui_anchor(send_btn, "rb");
+    status = ui_label(win, "Не в мережі", 10, 474, 740, 20);
+    ui_anchor(status, "lrb");
+    set_online(0);
+}
+
+fn main() {
+    build_window();
+    while 1 {
+        let e = ui_wait(-1);
+        if e.kind == "close" {
+            break;
+        } else if e.kind == "click" {
+            if e.id == host_btn { go_online(1); }
+            else if e.id == join_btn { go_online(0); }
+            else if e.id == leave_btn { go_offline(); }
+            else if e.id == send_btn { send_message(); }
+        } else if e.kind == "enter" && e.id == message_box {
+            send_message();
+        } else if e.kind == "net_message" {
+            if server >= 0 { server_message(e.sock, e.text); }
+            else if e.sock == link { client_message(e.text); }
+        } else if e.kind == "net_connect" {
+            push(clients, map("sock", e.sock, "name", ""));
+        } else if e.kind == "net_close" {
+            if server >= 0 { drop_client(e.sock); }
+            else if e.sock == link {
+                show("* з'єднання з сервером втрачено");
+                go_offline();
+            }
+        }
+    }
+    go_offline();
+    ui_close(win);
+}

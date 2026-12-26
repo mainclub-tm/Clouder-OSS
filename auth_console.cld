@@ -1,0 +1,41 @@
+// console login.  First run the server:  node server/server.js
+//     clouder.exe auth_console.cld
+import "api.cld"
+
+fn main() {
+    var logged = 0;
+    if api_load_token() {
+        let me = auth_me();
+        if me.ok {
+            println("З поверненням,", me.data.login);
+            logged = 1;
+        }
+    }
+    while !logged {
+        println("1 - увійти, 2 - реєстрація, 0 - вихід");
+        let choice = trim(input("> "));
+        if choice == "0" { return 0; }
+        if choice != "1" && choice != "2" { continue; }
+        let login = trim(input("Логін: "));
+        let password = input("Пароль: ");
+        var res = 0;
+        if choice == "1" { res = auth_login(login, password); }
+        else { res = auth_register(login, password); }
+        if res.ok {
+            println("Готово, ви увійшли як", res.data.login);
+            logged = 1;
+        } else {
+            println(res.error);
+        }
+    }
+
+    let saved = api_call("PUT", "/api/data", map("score", 100));
+    if !saved.ok { println(saved.error); return 0; }
+    let got = api_call("GET", "/api/data", 0);
+    if got.ok { println("Дані на сервері:", json_encode(got.data.data)); }
+
+    if lower(trim(input("Вийти з акаунта? (y/n): "))) == "y" {
+        auth_logout();
+        println("Ви вийшли.");
+    }
+}

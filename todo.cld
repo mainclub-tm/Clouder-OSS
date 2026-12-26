@@ -1,0 +1,34 @@
+// example program: task list saved to a file
+import "stdlib.cld"
+
+let FILE = "tasks.txt";
+
+fn show(tasks) {
+    if len(tasks) == 0 {
+        println("The list is empty.");
+        return 0;
+    }
+    for i in 0..len(tasks) { println(pad_left(i + 1, 3) + ". " + tasks[i]); }
+}
+
+fn main() {
+    var tasks = read_lines(FILE);
+    while 1 {
+        let c = menu("Tasks " + date_text(), ["Show", "Add", "Delete", "Exit"]);
+        if c == 0 {
+            show(tasks);
+        } else if c == 1 {
+            let t = trim(input("New task: "));
+            if t != "" { push(tasks, t); }
+        } else if c == 2 {
+            show(tasks);
+            if len(tasks) > 0 {
+                let n = input_int("Number: ");
+                if n >= 1 && n <= len(tasks) { remove(tasks, n - 1); }
+            }
+        } else {
+            break;
+        }
+        write_lines(FILE, tasks);
+    }
+}

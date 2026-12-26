@@ -1,0 +1,236 @@
+// kit.cld - good looking widgets drawn on one canvas.  import "kit.cld"
+//
+//     kit_open("Title", 900, 600);
+//     while kit_next() {          // waits for something to happen
+//         kit_begin();
+//         if kit_button(20, 20, 140, 40, "Save") { println("saved"); }
+//         kit_end();
+//     }
+
+var KIT_WIN = 0;
+var KIT = 0;            // the canvas
+var KIT_W = 0;
+var KIT_H = 0;
+var KIT_MX = -1;        // mouse
+var KIT_MY = -1;
+var KIT_PX = -1;        // where the button was pressed
+var KIT_PY = -1;
+var KIT_DOWN = 0;
+var KIT_CLICK = 0;
+var KIT_WHEEL = 0;
+var KIT_KEY = 0;
+var KIT_LOCK = 0;       // 1: widgets ignore the mouse (under a popup)
+var KIT_HAND = 0;
+var KIT_AGAIN = 1;
+var KIT_EVENT = map("kind", "");
+var TH = map();         // theme colors
+
+fn kit_theme(name) {
+    if name == "light" {
+        TH = map("name", name, "bg", rgb(244, 245, 250), "side", rgb(255, 255, 255),
+                 "card", rgb(255, 255, 255), "hover", rgb(236, 238, 248), "line", rgb(224, 227, 238),
+                 "text", rgb(24, 27, 42), "muted", rgb(110, 116, 140),
+                 "accent", rgb(99, 102, 241), "accent2", rgb(168, 85, 247), "shadow", 24);
+    } else {
+        TH = map("name", "dark", "bg", rgb(15, 17, 26), "side", rgb(21, 24, 36),
+                 "card", rgb(27, 31, 46), "hover", rgb(37, 42, 62), "line", rgb(46, 52, 74),
+                 "text", rgb(236, 238, 248), "muted", rgb(146, 153, 180),
+                 "accent", rgb(99, 102, 241), "accent2", rgb(168, 85, 247), "shadow", 90);
+    }
+    if KIT_WIN { ui_dark(KIT_WIN, TH.name == "dark"); }
+    KIT_AGAIN = 1;
+}
+
+fn kit_open(title, w, h) {
+    KIT_WIN = ui_window(title, w, h);
+    KIT = ui_canvas(KIT_WIN, 0, 0, w, h);
+    ui_anchor(KIT, "lrtb");
+    ui_mouse_moves(KIT, 1);
+    ui_min_size(KIT_WIN, 720, 480);
+    KIT_W = w;
+    KIT_H = h;
+    kit_theme("dark");
+    ui_focus(KIT);
+    return KIT_WIN;
+}
+
+// waits for events; 0 when the window was closed
+fn kit_next() {
+    KIT_CLICK = 0;
+    KIT_WHEEL = 0;
+    KIT_KEY = 0;
+    var wait = -1;
+    if KIT_AGAIN { wait = 0; }
+    KIT_AGAIN = 0;
+    while 1 {
+        let e = ui_wait(wait);
+        if type(e) != "map" { break; }
+        wait = 0;
+        KIT_EVENT = e;
+        let k = e.kind;
+        if k == "close" && e.win == KIT_WIN {
+            ui_close(KIT_WIN);
+            return 0;
+        }
+        if k == "resize" && e.win == KIT_WIN {
+            KIT_W = e.x;
+            KIT_H = e.y;
+        } else if e.id != KIT {
+            break;                          // native controls, timers, network
+        } else if k == "mousemove" {
+            KIT_MX = e.x;
+            KIT_MY = e.y;
+        } else if k == "mouseleave" {
+            KIT_MX = -1;
+            KIT_MY = -1;
+        } else if (k == "mousedown" || k == "dblclick") && e.key == 1 {
+            KIT_DOWN = 1;
+            KIT_MX = e.x;
+            KIT_MY = e.y;
+            KIT_PX = e.x;
+            KIT_PY = e.y;
+            ui_focus(KIT);
+        } else if k == "mouseup" && e.key == 1 {
+            KIT_DOWN = 0;
+            KIT_MX = e.x;
+            KIT_MY = e.y;
+            KIT_CLICK = 1;
+            break;
+        } else if k == "wheel" {
+            KIT_WHEEL += e.key;
+        } else if k == "key" {
+            KIT_KEY = e.key;
+            break;
+        }
+    }
+    return 1;
+}
+
+fn kit_begin() {
+    KIT_HAND = 0;
+    draw_clear(KIT, TH.bg);
+}
+
+fn kit_end() {
+    ui_cursor(KIT, KIT_HAND);
+    if KIT_CLICK || KIT_WHEEL || KIT_KEY { KIT_AGAIN = 1; }   // show the new state
+}
+
+// ---------- mouse
+fn kit_inside(px, py, x, y, w, h) { return px >= x && py >= y && px < x + w && py < y + h; }
+
+fn kit_hot(x, y, w, h) {
+    if KIT_LOCK || !kit_inside(KIT_MX, KIT_MY, x, y, w, h) { return 0; }
+    KIT_HAND = 1;
+    return 1;
+}
+
+fn kit_clicked(x, y, w, h) {
+    if KIT_CLICK && kit_hot(x, y, w, h) && kit_inside(KIT_PX, KIT_PY, x, y, w, h) {
+        KIT_CLICK = 0;
+        KIT_AGAIN = 1;
+        return 1;
+    }
+    return 0;
+}
+
+// ---------- widgets
+fn kit_label(x, y, w, text, size, color) { gfx_text(KIT, x, y, w, size * 2, text, size, color); }
+fn kit_heading(x, y, w, text) { gfx_text(KIT, x, y, w, 40, text, 24, TH.text, 0, 1); }
+fn kit_muted(x, y, w, text) { gfx_text(KIT, x, y, w, 22, text, 13, TH.muted); }
+
+fn kit_card(x, y, w, h) {
+    gfx_shadow(KIT, x, y, w, h, 16, 12, TH.shadow);
+    gfx_rect(KIT, x, y, w, h, 16, TH.card);
+    gfx_border(KIT, x, y, w, h, 16, TH.line);
+}
+
+fn kit_button(x, y, w, h, label) {
+    let hot = kit_hot(x, y, w, h);
+    var dy = 0;
+    if hot && KIT_DOWN { dy = 1; }
+    if hot && !KIT_DOWN { gfx_shadow(KIT, x, y, w, h, 12, 10, 90); }
+    gfx_gradient(KIT, x, y + dy, w, h, 12, TH.accent, TH.accent2);
+    if hot { gfx_rect(KIT, x, y + dy, w, h, 12, rgb(255, 255, 255), 28); }
+    gfx_text(KIT, x, y + dy, w, h, label, 14, rgb(255, 255, 255), 1, 1);
+    return kit_clicked(x, y, w, h);
+}
+
+fn kit_ghost_button(x, y, w, h, label) {
+    if kit_hot(x, y, w, h) { gfx_rect(KIT, x, y, w, h, 12, TH.hover); }
+    gfx_border(KIT, x, y, w, h, 12, TH.line);
+    gfx_text(KIT, x, y, w, h, label, 14, TH.text, 1);
+    return kit_clicked(x, y, w, h);
+}
+
+// returns the new state
+fn kit_toggle(x, y, on) {
+    if kit_clicked(x, y, 48, 26) { on = !on; }
+    kit_hot(x, y, 48, 26);
+    if on { gfx_gradient(KIT, x, y, 48, 26, 13, TH.accent, TH.accent2); }
+    else { gfx_rect(KIT, x, y, 48, 26, 13, TH.line); }
+    var knob = x + 13;
+    if on { knob = x + 35; }
+    gfx_circle(KIT, knob, y + 13, 10, rgb(255, 255, 255));
+    return on;
+}
+
+fn kit_progress(x, y, w, value) {
+    value = max(0, min(100, value));
+    gfx_rect(KIT, x, y, w, 8, 4, TH.line);
+    if value > 0 { gfx_gradient(KIT, x, y, max(8, w * value / 100), 8, 4, TH.accent, TH.accent2); }
+}
+
+// value 0..100, returns the new value
+fn kit_slider(x, y, w, value) {
+    kit_hot(x - 8, y - 10, w + 16, 28);
+    if KIT_DOWN && !KIT_LOCK && kit_inside(KIT_PX, KIT_PY, x - 8, y - 10, w + 16, 28) {
+        value = max(0, min(100, (KIT_MX - x) * 100 / w));
+    }
+    kit_progress(x, y, w, value);
+    gfx_circle(KIT, x + w * value / 100, y + 4, 12, TH.accent, 70);
+    gfx_circle(KIT, x + w * value / 100, y + 4, 8, rgb(255, 255, 255));
+    return value;
+}
+
+// vertical menu, returns the active item
+fn kit_nav(x, y, w, names, active) {
+    for i in 0..len(names) {
+        let top = y + i * 48;
+        if kit_clicked(x, top, w, 42) { active = i; }
+    }
+    for i in 0..len(names) {
+        let top = y + i * 48;
+        var color = TH.muted;
+        if i == active {
+            gfx_rect(KIT, x, top, w, 42, 12, TH.accent, 45);
+            gfx_rect(KIT, x, top + 11, 4, 20, 2, TH.accent);
+            color = TH.text;
+        } else if kit_hot(x, top, w, 42) {
+            gfx_rect(KIT, x, top, w, 42, 12, TH.hover);
+        }
+        gfx_text(KIT, x + 18, top, w - 24, 42, names[i], 14, color, 0, i == active);
+    }
+    return active;
+}
+
+// ---------- pictures
+fn kit_is_image(name) {
+    let n = lower(name);
+    let ends = [".png", ".jpg", ".jpeg", ".bmp", ".gif"];
+    for i in 0..len(ends) {
+        let at = len(n) - len(ends[i]);
+        if at >= 0 && substr(n, at) == ends[i] { return 1; }
+    }
+    return 0;
+}
+
+// paths of all pictures in a folder
+fn kit_images_in(folder) {
+    let names = dir_list(folder);
+    var paths = [];
+    for i in 0..len(names) {
+        if kit_is_image(names[i]) { push(paths, folder + "/" + names[i]); }
+    }
+    return paths;
+}
