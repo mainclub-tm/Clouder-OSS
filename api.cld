@@ -1,0 +1,67 @@
+// api.cld - talking to your server: JSON requests, login, token.
+//     import "api.cld"
+
+var API_URL = "http://127.0.0.1:3000";     // change to your server
+var API_TOKEN = "";
+var API_TOKEN_FILE = "token.txt";
+
+fn api_headers() {
+    var h = map();
+    if API_TOKEN != "" { h["Authorization"] = "Bearer " + API_TOKEN; }
+    return h;
+}
+
+fn api_error(r) {
+    if r.ok { return ""; }
+    if r.status == 0 { return "Немає зв'язку з сервером: " + r.error; }
+    let j = r.json;
+    if type(j) == "map" && has(j, "error") && type(j.error) == "str" { return j.error; }
+    return "Помилка сервера " + str(r.status);
+}
+
+// response of http_* -> {"ok", "status", "data", "error"}
+fn api_result(r) {
+    return map("ok", r.ok, "status", r.status, "data", r.json, "error", api_error(r));
+}
+
+// data: a map or a list (sent as JSON), or 0
+fn api_call(method, path, data) {
+    return api_result(http_request(method, API_URL + path, data, api_headers()));
+}
+
+// in the background: returns an id for http_poll
+fn api_start(method, path, data) {
+    return http_start(method, API_URL + path, data, api_headers());
+}
+
+fn api_forget_token() {
+    API_TOKEN = "";
+    if exists(API_TOKEN_FILE) { delete_file(API_TOKEN_FILE); }
+}
+
+// keep the token if the answer has one
+fn api_keep_token(res) {
+    if res.ok && type(res.data) == "map" && has(res.data, "token") {
+        API_TOKEN = res.data.token;
+        write_file(API_TOKEN_FILE, API_TOKEN);
+    }
+    return res;
+}
+
+fn api_load_token() {
+    if exists(API_TOKEN_FILE) { API_TOKEN = trim(read_file(API_TOKEN_FILE)); }
+    return API_TOKEN != "";
+}
+
+fn auth_register(login, password) {
+    return api_keep_token(api_call("POST", "/api/register", map("login", login, "password", password)));
+}
+fn auth_login(login, password) {
+    return api_keep_token(api_call("POST", "/api/login", map("login", login, "password", password)));
+}
+fn auth_me() { return api_call("GET", "/api/me", 0); }
+fn auth_logout() {
+    let res = api_call("POST", "/api/logout", map());
+    api_forget_token();
+    return res;
+}
