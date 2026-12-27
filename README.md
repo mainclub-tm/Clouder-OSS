@@ -5,7 +5,7 @@
 
 **Clouder** (Clouder-OSS) is an open-source programming language exploring an alternative to **Rust** — combining a native C/C++/Assembly core, built-in garbage collection, `.cld` modules, and a lightweight standard library.
 
-> **Status:** Early Beta (`beta-1.0.1`). Syntax, standard library APIs, and build tooling are actively evolving.
+> **Status:** Early Beta (`beta-1.0.1.2`). Syntax, standard library APIs, and build tooling are actively evolving.
 
 ## Language Overview
 
