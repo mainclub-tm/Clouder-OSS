@@ -60,8 +60,8 @@ fn main() {
 Clone the repository:
 
 ```bash
-git clone [https://github.com/mainclub-tm/Clouder-OSS.git](https://github.com/mainclub-tm/Clouder-OSS.git)
-cd Clouder-OSS/clouder_oss
+git clone https://github.com/mainclub-tm/Clouder-OSS.git
+cd Clouder-OSS
 ```
 
 ### Linux, FreeBSD, and Android (Termux) — 64-bit
@@ -119,4 +119,4 @@ clouder_oss/
 ## License
 
 Licensed under the **BSD 3-Clause License** — see [LICENSE](LICENSE) for details.
-````[cite: 1, 2, 3, 4, 5]
+
