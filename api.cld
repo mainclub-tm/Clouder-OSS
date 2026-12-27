@@ -61,7 +61,7 @@ fn auth_login(login, password) {
 }
 fn auth_me() { return api_call("GET", "/api/me", 0); }
 fn auth_logout() {
-    let res = api_call("POST", "/api/logout", 0);
+    let res = api_call("POST", "/api/logout", map());
     api_forget_token();
     return res;
 }

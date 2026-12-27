@@ -1,0 +1,925 @@
+// plus.cld - то, что есть в веб-версии: подарки, звёзды, профили, группы, контакты, обои
+
+var anim = 0;
+var anim_timer = 0;
+var moving = 0;          // на экране есть анимация
+var pscroll = 0;         // прокрутка правой страницы
+var info = map();        // открытый профиль или группа
+var info_id = "";
+var info_tab = 0;        // профиль: 0 "О себе", 1 "Подарки"
+var gift_to = "";        // кому дарим или переводим
+var opened = map();      // открытый подарок
+var mine_open = 0;       // это мой подарок
+var live = 0;            // живые обои: 0 выкл, 1..6
+var wall = "";           // свои обои (картинка)
+var drive_files = [];    // файлы FlowDrive для отправки
+var drive_note = "";
+var e_extra = 0;         // сумма перевода или логин нового участника
+
+var LIVE_NAMES = ["Выключены", "Звёзды", "Снег", "Матрица", "Сияние", "Волны", "Пузыри"];
+var BG_NAMES = ["Midnight", "Sunset", "Forest", "Cherry", "Arctic", "Royal", "Lemon", "Graphite", "Lagoon", "Candy"];
+var COLOR_NAMES = ["Gold", "Ocean", "Crimson", "Emerald", "Violet", "Sakura", "Ice", "Toxic", "Copper", "Ghost"];
+var FX_NAMES = ["Stars", "Hearts", "Snow", "Bubbles", "Diamonds", "Terminal", "Music", "Flowers", "Bolts", "Binary"];
+var FX_MARKS = ["★", "♥", "❄", "○", "♦", ">_", "♪", "✿", "⚡", "01"];
+
+fn backdrop(i) {
+    let b = [[59,74,140,14,18,48], [255,154,98,140,47,107], [63,166,107,15,51,38], [224,82,110,74,13,34], [168,228,245,43,106,148],
+             [154,107,255,42,18,102], [255,225,115,179,122,18], [107,113,128,21,23,29], [53,208,197,7,66,79], [255,158,216,123,75,209]];
+    let c = b[i % 10];
+    return [rgb(c[0], c[1], c[2]), rgb(c[3], c[4], c[5])];
+}
+
+// плавное туда-обратно 0..range
+fn swing(t, range) {
+    if range < 1 { return 0; }
+    let p = t % (range * 2);
+    if p > range { return range * 2 - p; }
+    return p;
+}
+
+fn is_eye(g) { return has(g, "type") && g.type == "eye"; }
+fn upgraded(g) { return has(g, "up") && type(g.up) == "map"; }
+
+// новые подарки: тип с сервера, он же начало имени файла
+fn extra_kind(g) {
+    if has(g, "type") && (g.type == "penguin" || g.type == "bear" || g.type == "tree" || g.type == "star") { return g.type; }
+    return "";
+}
+
+fn gift_title(g) {
+    if is_eye(g) { return "Глаз"; }
+    let kind = extra_kind(g);
+    if kind == "penguin" { return "Пингвин"; }
+    if kind == "bear" { return "Мишка"; }
+    if kind == "tree" { return "Ёлка"; }
+    if kind == "star" { return "Звезда"; }
+    if has(g, "n") && type(g.n) == "int" && g.n > 0 { return "Oldschool Linux #" + str(g.n); }
+    return "Oldschool Linux";
+}
+
+// подарок квадратом size x size
+fn gift_art(x, y, size, g) {
+    moving = 1;
+    var file = "gifts/eye_" + str(anim % 36) + ".png";
+    if !is_eye(g) {
+        let kind = extra_kind(g);
+        var base = "linux";
+        if kind != "" { base = kind; }
+        if upgraded(g) {
+            if base == "linux" || base == "penguin" { base = base + "_c" + str(g.up.color); }
+            let c = backdrop(g.up.bg);
+            gfx_gradient(KIT, x, y, size, size, size / 8, c[0], c[1], 1);
+            let spots = [[8,12], [80,8], [3,44], [86,40], [10,76], [83,72], [28,3], [64,84]];
+            for i in 0..len(spots) {
+                let lift = swing(anim + i * 5, 10) * size / 200;
+                gfx_text(KIT, x + spots[i][0] * size / 100, y + spots[i][1] * size / 100 - lift, size / 5, size / 6, FX_MARKS[g.up.fx], max(8, size / 13), rgb(255,255,255), 1);
+            }
+        }
+        var frame = anim / 2 % 16;
+        if kind != "" { frame = anim / 3 % 8; }      // у новых подарков по 8 кадров
+        file = "gifts/" + base + "_" + str(frame) + ".png";
+    }
+    let img = img_load(file);
+    if img { gfx_image(KIT, img, x, y, size, size, 0, 255, 1); }
+}
+
+fn load_wallet() {
+    let r = call("GET", "/api/veld/stars", 0);
+    if r.ok && type(r.data) == "map" { wallet = r.data; return 1; }
+    wallet = map();
+    return 0;
+}
+
+fn go(name) {
+    page = name; menu = 0; dots = 0; cmenu = 0; pscroll = 0; note = ""; emoji = 0;
+    if e_extra { ui_set(e_extra, ""); }
+}
+
+fn to_chat(c) { go(""); open_chat(c); }
+
+fn open_info(id) {
+    let room = len(id) > 0 && substr(id, 0, 1) == "-";
+    var path = "/api/users/" + id;
+    if room { path = "/api/veld/peer/" + id; }
+    let r = call("GET", path, 0);
+    if !r.ok { return 0; }
+    info = r.data; info_id = id; info_tab = 0;
+    // аватарку качаем сейчас, а не во время рисования
+    if has(info, "avatar") && type(info.avatar) == "str" { picture("/" + info.avatar); }
+    // для проверки: что именно прислал сервер
+    if !room { write_file(DIR + "\\profile.json", json_encode(info)); }
+    go("info");
+}
+
+// ---------- FlowDrive
+fn open_drive() {
+    drive_files = [];
+    drive_note = "";
+    let r = call("GET", "/api/drive", 0);
+    if r.ok { drive_files = r.data.files; if !len(drive_files) { drive_note = "На вашем диске пока нет файлов"; } }
+    else { drive_note = r.error; }
+    go("drive");
+}
+
+fn drive_send(name) {
+    var body = map("drive", name);
+    if reply != "" { body["reply"] = reply; }
+    let r = call("POST", "/api/veld/chats/" + peer, body);
+    if r.ok { go(""); reply = ""; scroll = 0; refresh(); }
+    else { drive_note = r.error; }
+}
+
+fn open_gift_pick(who) { gift_to = who; load_wallet(); go("gift_pick"); }
+fn open_transfer(who) { gift_to = who; load_wallet(); go("transfer"); }
+fn open_gift(g, own) { opened = g; mine_open = own; go("gift"); }
+fn open_contacts() { go("contacts"); }
+
+fn buy(to, item) {
+    var ask = "Подарить @" + to;
+    if to == me { ask = "Купить себе"; }
+    if !ui_confirm("Veld", ask + " «" + item.name + "» за " + str(item.price) + " звёзд?") { return 0; }
+    let r = call("POST", "/api/veld/gifts", map("to", to, "type", item.type));
+    if !r.ok { return 0; }
+    wallet = r.data;
+    if to == me { note = "Куплено"; }
+    else { go(""); if peer != to { open_chat(map("user", to, "display", to)); } refresh(); }
+}
+
+fn upgrade() {
+    if !ui_confirm("Veld", "Улучшить за 250 звёзд? Фон, окрас и партиклы выпадут случайно.") { return 0; }
+    let r = call("POST", "/api/veld/gifts/upgrade", map("n", opened.n));
+    if !r.ok { return 0; }
+    wallet = r.data;
+    for i in 0..len(wallet.mine) {
+        let g = wallet.mine[i];
+        if !is_eye(g) && g.n == opened.n { opened = g; }
+    }
+}
+
+fn transfer() {
+    let text = trim(ui_get(e_extra));
+    var ok = len(text) > 0 && len(text) < 10;
+    for i in 0..len(text) { if text[i] < 48 || text[i] > 57 { ok = 0; } }
+    if !ok || num(text) < 1 { note = "Укажите целое число звёзд"; return 0; }
+    if !ui_confirm("Veld", "Передать @" + gift_to + " звёзд: " + text + "?") { return 0; }
+    if call("POST", "/api/veld/stars/send", map("to", gift_to, "amount", num(text))).ok {
+        let to = gift_to;
+        go("");
+        if peer != to { open_chat(map("user", to, "display", to)); }
+        refresh();
+    }
+}
+
+fn chat_control(action, question) {
+    if question != "" && !ui_confirm("Veld", question) { return 0; }
+    if !call("POST", "/api/veld/control/" + peer, map("action", action)).ok { return 0; }
+    if action == "block" { blocked = 1; }
+    else if action == "unblock" { blocked = 0; }
+    else { msgs = []; peer = ""; }
+    go("");
+    refresh();
+}
+
+// удаление переписки прямо из списка чатов
+fn remove_chat(id, action) {
+    var ask = "Скрыть всю переписку у вас?";
+    if action == "clearBoth" { ask = "Удалить переписку у обоих? Вернуть нельзя."; }
+    if !ui_confirm("Veld", ask) { return 0; }
+    if !call("POST", "/api/veld/control/" + id, map("action", action)).ok { return 0; }
+    if peer == id { msgs = []; peer = ""; go(""); }
+    refresh();
+}
+
+fn leave_room(id, owner) {
+    var ask = "Покинуть чат?";
+    var act = "leave";
+    if owner { ask = "Удалить чат и все сообщения?"; act = "delete"; }
+    if !ui_confirm("Veld", ask) { return 0; }
+    if call("POST", "/api/veld/rooms/" + id + "/" + act, map()).ok {
+        go("");
+        if peer == id { peer = ""; msgs = []; }
+        refresh();
+    }
+}
+
+// ---------- страницы справа
+fn visible(y, h) { return y >= 62 && y + h <= KIT_H - 14; }
+
+fn item(y, label, on) {
+    if !visible(y, 36) { return 0; }
+    return btn(338, y, min(360, KIT_W - 366), 36, label, on);
+}
+
+fn line_text(y, text, size, color) {
+    if visible(y, 24) { veld_text(KIT, 338, y, KIT_W - 366, 24, text, size, color); }
+}
+
+fn title(text) { gfx_text(KIT, 338, 24, KIT_W - 420, 30, text, 20, TH.text, 0, 1); }
+
+fn person(y, k, sub) {
+    if !visible(y, 48) { return 0; }
+    avatar(338, y + 2, k);
+    veld_text(KIT, 390, y + 4, KIT_W - 420, 22, k.display, 14, TH.text);
+    gfx_text(KIT, 390, y + 26, KIT_W - 420, 18, sub, 11, TH.muted);
+    kit_hot(338, y, min(360, KIT_W - 366), 48);
+    return kit_clicked(338, y, min(360, KIT_W - 366), 48);
+}
+
+// сетка подарков, возвращает высоту
+fn gift_grid(list, y, own) {
+    if type(list) != "array" { return 0; }
+    let cols = max(1, (KIT_W - 366) / 130);
+    for i in 0..len(list) {
+        let x = 338 + i % cols * 130;
+        let top = y + i / cols * 150;
+        if visible(top, 140) {
+            let g = list[i];
+            panel(x, top, 120, 140, 16, TH.field);
+            gift_art(x + 12, top + 6, 96, g);
+            gfx_text(KIT, x, top + 106, 120, 28, gift_title(g), 10, TH.text, 1, 1);
+            kit_hot(x, top, 120, 140);
+            if kit_clicked(x, top, 120, 140) { open_gift(g, own); }
+        }
+    }
+    return (len(list) + cols - 1) / cols * 150;
+}
+
+// витрина: все подарки с кнопкой
+fn shop(y, to) {
+    if !has(wallet, "gifts") { line_text(y, "Подарки на сервере ещё не включены", 13, TH.muted); return 40; }
+    var h = 0;
+    for i in 0..len(wallet.gifts) {
+        let it = wallet.gifts[i];
+        let x = 338 + i * 190;
+        var left = 1;
+        var sub = "без лимита";
+        if it.total > 0 { left = it.left; sub = "осталось " + str(it.left) + " из " + str(it.total); }
+        if visible(y, 220) {
+            panel(x, y, 176, 220, 18, TH.field);
+            gift_art(x + 28, y + 8, 120, map("type", it.type));
+            gfx_text(KIT, x, y + 130, 176, 22, it.name, 13, TH.text, 1, 1);
+            gfx_text(KIT, x, y + 150, 176, 18, sub, 11, TH.muted, 1);
+            var label = str(it.price) + " звёзд";
+            if !left { label = "Разобраны"; }
+            if btn(x + 14, y + 174, 148, 34, label, left) && left { buy(to, it); }
+        }
+        h = 232;
+    }
+    return h;
+}
+
+fn stars_line() {
+    if has(wallet, "balance") { return "⭐ " + str(wallet.balance); }
+    return "⭐";
+}
+
+fn page_stars(y) {
+    title(stars_line());
+    y += shop(y, me);
+    line_text(y, "Подарить другому: откройте чат и нажмите ⋮", 12, TH.muted);
+    y += 34;
+    if has(wallet, "mine") {
+        if len(wallet.mine) { line_text(y, "Мои подарки", 15, TH.text); y += 32; }
+        y += gift_grid(wallet.mine, y, 1);
+    }
+    return y;
+}
+
+fn page_gift_pick(y) {
+    title("Подарок для @" + gift_to);
+    line_text(y, stars_line(), 16, TH.text);
+    y += 36;
+    y += shop(y, gift_to);
+    line_text(y, note, 12, rgb(230,90,90));
+    return y + 30;
+}
+
+fn page_transfer(y) {
+    title("Передать звёзды @" + gift_to);
+    line_text(y, "У вас: " + stars_line(), 15, TH.text);
+    line_text(y + 40, "Сколько звёзд", 12, TH.muted);
+    ui_show(e_extra, 1);
+    ui_move(e_extra, 338, y + 64, 220, 28);
+    if item(y + 108, "Передать", 1) { transfer(); }
+    line_text(y + 156, note, 12, rgb(230,90,90));
+    return y + 190;
+}
+
+fn page_gift(y) {
+    title(gift_title(opened));
+    let g = opened;
+    if visible(y, 240) { gift_art(338 + (min(360, KIT_W - 366) - 240) / 2, y, 240, g); }
+    y += 250;
+    if has(g, "from") && type(g.from) == "str" { line_text(y, "От: " + g.from, 13, TH.muted); y += 26; }
+    if upgraded(g) {
+        line_text(y, "Фон: " + BG_NAMES[g.up.bg], 14, TH.text);
+        line_text(y + 26, "Окрас: " + COLOR_NAMES[g.up.color], 14, TH.text);
+        line_text(y + 52, "Партиклы: " + FX_NAMES[g.up.fx], 14, TH.text);
+        y += 84;
+    } else if mine_open && !is_eye(g) {
+        if item(y, "Улучшить за 250 звёзд", 1) { upgrade(); }
+        y += 46;
+    }
+    line_text(y, note, 12, rgb(230,90,90));
+    return y + 30;
+}
+
+fn page_info(y) {
+    let u = info;
+    let room = has(u, "room");
+    title("Информация");
+    if visible(y, 48) { avatar(338, y, u); veld_text(KIT, 392, y + 10, KIT_W - 420, 28, u.display, 17, TH.text); }
+    y += 58;
+    if room {
+        var kind = "Группа, участников: ";
+        if u.room == "channel" { kind = "Канал, подписчиков: "; }
+        line_text(y, kind + str(u.count), 13, TH.muted);
+        y += 26;
+        if u.about != "" { line_text(y, u.about, 13, TH.text); y += 30; }
+        if u.owner {
+            line_text(y, "Логин нового участника", 12, TH.muted);
+            if visible(y + 22, 28) { ui_show(e_extra, 1); ui_move(e_extra, 338, y + 24, 220, 28); }
+            else { ui_show(e_extra, 0); }
+            if item(y + 60, "Добавить участника", 0) {
+                let who = lower(trim(ui_get(e_extra)));
+                if who != "" && call("POST", "/api/veld/rooms/" + info_id + "/add", map("members", [who])).ok { open_info(info_id); return y; }
+            }
+            line_text(y + 100, note, 12, rgb(230,90,90));
+            y += 128;
+        }
+        for i in 0..len(u.list) {
+            let k = u.list[i];
+            if person(y, k, "@" + k.user) { open_info(k.user); return y; }
+            y += 52;
+        }
+        if u.owner || u.member {
+            var label = "Покинуть";
+            if u.owner { label = "Удалить для всех"; }
+            if item(y, label, 0) { leave_room(info_id, u.owner); }
+            y += 46;
+        }
+    } else {
+        ui_show(e_extra, 0);
+        let own = u.user == me;
+        line_text(y, "@" + u.user, 13, TH.muted);
+        y += 26;
+        if has(u, "bio") && u.bio != "" { line_text(y, u.bio, 14, TH.text); y += 30; }
+        if own {
+            if item(y, "Изменить профиль", 0) { show_page("profile"); }
+            y += 44;
+        } else {
+            if item(y, "Написать", 1) { to_chat(u); }
+            if item(y + 44, "Подарить", 0) { open_gift_pick(u.user); }
+            if item(y + 88, "Передать звёзды", 0) { open_transfer(u.user); }
+            y += 134;
+        }
+        if has(u, "gifts") && len(u.gifts) {
+            line_text(y, "Подарки", 15, TH.text);
+            y += 32;
+            y += gift_grid(u.gifts, y, own);
+        }
+    }
+    return y;
+}
+
+fn page_contacts(y) {
+    title("Контакты");
+    var found = 0;
+    for i in 0..len(chats) {
+        let k = chats[i].card;
+        if !has(k, "room") && k.user != me {
+            found += 1;
+            if person(y, k, "@" + k.user) { to_chat(k); return y; }
+            y += 52;
+        }
+    }
+    if !found { line_text(y, "Здесь появятся те, с кем вы переписывались", 13, TH.muted); y += 30; }
+    line_text(y, "Найти человека: впишите логин в поиск и нажмите Enter", 12, TH.muted);
+    return y + 30;
+}
+
+// ---------- настройки клиента: всё в одном файле config.json
+fn save_config() {
+    write_file(DIR + "\\config.json", json_encode(map("theme", skin, "glass", glass, "live", live, "wall", wall)));
+}
+
+fn save_walls() { save_config(); }
+
+fn load_config() {
+    let path = DIR + "\\config.json";
+    if exists(path) {
+        let text = trim(read_file(path));
+        // повреждённый файл пропускаем, останутся настройки по умолчанию
+        if len(text) > 1 && substr(text, 0, 1) == "{" && substr(text, len(text) - 1) == "}" {
+            let c = json_decode(text);
+            if type(c) == "map" {
+                if has(c, "theme") { skin = c.theme % len(SKINS); }
+                if has(c, "glass") { glass = c.glass; }
+                if has(c, "live") && c.live >= 0 && c.live < len(LIVE_NAMES) { live = c.live; }
+                if has(c, "wall") { wall = c.wall; }
+            }
+        }
+        return 0;
+    }
+    // первый запуск после обновления: переносим старые theme.txt и walls.txt
+    if exists(DIR + "\\theme.txt") { skin = num(read_file(DIR + "\\theme.txt")) % len(SKINS); }
+    if exists(DIR + "\\walls.txt") {
+        let parts = split(read_file(DIR + "\\walls.txt"), "\n");
+        let n = trim(parts[0]);
+        for i in 0..len(LIVE_NAMES) { if n == str(i) { live = i; } }
+        if len(parts) > 1 { wall = trim(parts[1]); }
+    }
+    save_config();
+}
+
+fn page_walls(y) {
+    title("Обои");
+    line_text(y, "Живые обои", 15, TH.text);
+    y += 32;
+    for i in 0..len(LIVE_NAMES) {
+        if item(y, LIVE_NAMES[i], live == i) { live = i; wall = ""; save_walls(); }
+        y += 42;
+    }
+    y += 10;
+    if item(y, "Своя картинка", wall != "") {
+        let p = ui_open_file();
+        if p != "" {
+            if img_load(p, 1600) { wall = p; live = 0; save_walls(); }
+            else { note = "Не удалось открыть картинку"; }
+        }
+    }
+    if item(y + 44, "Убрать картинку", 0) { wall = ""; save_walls(); }
+    line_text(y + 88, note, 12, rgb(230,90,90));
+    return y + 120;
+}
+
+fn extra_pages() {
+    var bottom = 0;
+    var y = 70 - pscroll;
+    if page == "stars" { bottom = page_stars(y); }
+    else if page == "gift_pick" { bottom = page_gift_pick(y); }
+    else if page == "transfer" { bottom = page_transfer(y); }
+    else if page == "gift" { bottom = page_gift(y); }
+    else if page == "info" { bottom = page_info(y); }
+    else if page == "contacts" { bottom = page_contacts(y); }
+    else if page == "walls" { bottom = page_walls(y); }
+    // не даём прокрутить дальше конца страницы
+    let most = max(0, bottom + pscroll - (KIT_H - 20));
+    if pscroll > most { pscroll = most; KIT_AGAIN = 1; }
+}
+
+// ---------- обои под интерфейсом
+fn wallpaper() {
+    if wall != "" {
+        let img = img_load(wall, 1600);
+        if img { gfx_image(KIT, img, 0, 0, KIT_W, KIT_H, 0, 255, 0); }
+        return 0;
+    }
+    if !live { return 0; }
+    moving = 1;
+    let t = time() * 6 / 100;     // 60 steps a second
+    let w = KIT_W;
+    let h = KIT_H;
+    if live == 1 {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(7,10,28));
+        for i in 0..110 {
+            gfx_circle(KIT, (i * 137 + t * (1 + i % 3) / 12) % w, i * 251 % h, 1 + i % 3 / 2, rgb(255,255,255), 80 + swing(t + i * 37, 170));
+        }
+        let q = t % 360;
+        if q < 72 { gfx_line(KIT, w / 10 + q * w / 120, h / 10 + q * h / 204, w / 10 + q * w / 120 + 90, h / 10 + q * h / 204 + 52, rgb(255,255,255), 2, 220 - q * 3); }
+    } else if live == 2 {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(19,35,61));
+        for i in 0..120 {
+            gfx_circle(KIT, (i * 149) % w + swing(t / 6 + i * 7, 30) - 15, (i * 263 + t * (2 + i % 4) / 6) % (h + 10) - 5, 1 + i % 3, rgb(255,255,255), 120 + i % 4 * 30);
+        }
+    } else if live == 3 {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(2,10,5));
+        let marks = ["0", "1", "<", ">", "$", "#", "_", "/"];
+        for i in 0..w / 26 {
+            let tail = 8 + i * 7 % 10;
+            let head = (t * (2 + i * 5 % 4) / 18 + i * 31) % (h / 16 + tail);
+            for k in 0..tail {
+                var color = rgb(40, 220 - k * 180 / tail, 100 - k * 80 / tail);
+                if !k { color = rgb(216,255,228); }
+                if head - k >= 0 { gfx_text(KIT, i * 26, (head - k) * 16, 24, 18, marks[(i * 7 + head - k) % 8], 11, color, 1); }
+            }
+        }
+    } else if live == 4 {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(8,11,24));
+        let colors = [rgb(25,211,162), rgb(91,98,224), rgb(212,79,179), rgb(42,168,255)];
+        for i in 0..4 {
+            let cx = swing(t * (3 + i) / 6 + i * 400, w);
+            let cy = swing(t * (2 + i) / 6 + i * 270, h);
+            for k in 0..5 { gfx_circle(KIT, cx, cy, 320 - k * 55, colors[i], 14); }
+        }
+    } else if live == 5 {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(11,26,51));
+        let colors = [rgb(18,51,92), rgb(23,80,127), rgb(29,110,156), rgb(42,147,180)];
+        for i in 0..4 {
+            var x = 0;
+            while x < w {
+                let top = h * (55 + i * 11) / 100 + swing((x * 6 + t * (6 + i * 3)) / 36 + i * 13, 40) - 20;
+                gfx_rect(KIT, x, top, 24, h - top, 8, colors[i]);
+                x += 20;
+            }
+        }
+    } else {
+        gfx_rect(KIT, 0, 0, w, h, 0, rgb(27,18,51));
+        for i in 0..36 {
+            let r = 10 + i * 7 % 24;
+            let x = i * 173 % w + swing(t / 6 + i * 9, 48) - 24;
+            let y = h + r - (i * 97 + t * (2 + i % 4) / 6) % (h + r * 2);
+            gfx_circle(KIT, x, y, r, hsl(250 + i * 13 % 100, 80, 65), 50);
+            gfx_circle(KIT, x - r / 3, y - r / 3, max(2, r / 7), rgb(255,255,255), 100);
+        }
+    }
+}
+
+// таймер анимации работает, только пока есть что двигать
+var anim_every = 0;      // период таймера, мс; 0 - выключен
+
+fn anim_check() {
+    // подарки меняют кадр 10 раз в секунду, живые обои - 60 раз
+    var every = 0;
+    if moving { every = 100; }
+    if moving && live && wall == "" { every = 15; }
+    if every == anim_every { return 0; }
+    if anim_timer { ui_timer_stop(anim_timer); anim_timer = 0; }
+    if every { anim_timer = ui_timer(every); }
+    anim_every = every;
+}
+
+// ---------- профиль человека: панель справа, как в веб-версии
+fn two(n) { if n < 10 { return "0" + str(n); } return str(n); }
+
+// дата регистрации: миллисекунды, секунды или "2026-12-25T..."
+fn full_date(v) {
+    if type(v) == "str" {
+        let p = split(split(v + "T", "T")[0], "-");
+        if len(p) == 3 { return p[2] + "." + p[1] + "." + p[0]; }
+        return v;
+    }
+    if type(v) != "int" || v <= 0 { return ""; }
+    var days = v / 86400;
+    if v > 100000000000 { days = v / 86400000; }
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    var month = mp + 3;
+    if mp >= 10 { month = mp - 9; }
+    var year = yoe + era * 400;
+    if month <= 2 { year += 1; }
+    return two(day) + "." + two(month) + "." + str(year);
+}
+
+// первое из полей, которое есть в ответе сервера
+fn file_weight(n) {
+    if n >= 1048576 { return str(n / 1048576) + " МБ"; }
+    if n >= 1024 { return str(n / 1024) + " КБ"; }
+    return str(n) + " Б";
+}
+
+fn first_of(u, names) {
+    for i in 0..len(names) {
+        if has(u, names[i]) { return u[names[i]]; }
+    }
+    return 0;
+}
+
+// строка под шапкой панели нажимается, только если не ушла под шапку
+fn row_hit(x, y, w, h) {
+    if y < 66 { return 0; }
+    kit_hot(x, y, w, h);
+    return kit_clicked(x, y, w, h);
+}
+
+// плашка: значок, текст и подпись; mark "@" и "date" рисуются без файлов
+fn info_row(x, y, w, mark, text, sub) {
+    var h = 48;
+    if sub != "" { h = 60; }
+    gfx_rect(KIT, x, y, w, h, 16, TH.field);
+    if y >= 66 && kit_hot(x, y, w, h) { gfx_rect(KIT, x, y, w, h, 16, rgb(255,255,255), 12); }
+    let iy = y + h / 2 - 10;
+    if mark == "@" { gfx_text(KIT, x + 14, iy - 2, 28, 24, "@", 18, TH.muted, 1); }
+    else if mark == "date" {
+        gfx_border(KIT, x + 18, iy + 2, 18, 17, 4, TH.muted, 2);
+        gfx_line(KIT, x + 19, iy + 8, x + 35, iy + 8, TH.muted, 2);
+        gfx_line(KIT, x + 23, iy, x + 23, iy + 4, TH.muted, 2);
+        gfx_line(KIT, x + 31, iy, x + 31, iy + 4, TH.muted, 2);
+    } else { icon(x + 18, iy, 20, mark, TH.muted); }
+    if sub == "" { gfx_text(KIT, x + 54, y, w - 66, h, text, 14, TH.text, 0, 1); }
+    else {
+        veld_text(KIT, x + 54, y + 9, w - 66, 22, text, 14, TH.text);
+        gfx_text(KIT, x + 54, y + 33, w - 66, 18, sub, 11, TH.muted);
+    }
+    return row_hit(x, y, w, h);
+}
+
+// ---------- отложенные действия: запрос к серверу посреди кадра вызывал мигание,
+// поэтому он выполняется перед следующим кадром
+fn later(what, arg) { todo = what; todo_arg = arg; KIT_AGAIN = 1; }
+
+fn run_todo() {
+    let what = todo;
+    let arg = todo_arg;
+    todo = "";
+    if what == "drawer" {
+        let r = call("GET", "/api/me", 0);
+        if r.ok {
+            prof = r.data;
+            if has(prof, "avatar") && type(prof.avatar) == "str" { picture("/" + prof.avatar); }
+        }
+        page = "drawer";
+    }
+    else if what == "drawer_pick" { drawer_pick(arg); }
+    else if what == "drive" { open_drive(); }
+    else if what == "drive_send" { drive_send(arg); }
+    else if what == "chatmenu" {
+        var owner = 0;
+        if has(arg.k, "room") {
+            let r = call("GET", "/api/veld/peer/" + arg.id, 0);
+            if !r.ok { return 0; }
+            owner = r.data.owner;
+        }
+        menu = 0; dots = 0;
+        arg["owner"] = owner;
+        cmenu = arg;
+    }
+    else if what == "remove" {
+        if arg.act == "leave" { leave_room(arg.id, arg.owner); }
+        else { remove_chat(arg.id, arg.act); }
+    }
+    else if what == "voice" { voice_toggle(arg); }
+    else if what == "theme" { skin = arg; theme(); save_config(); }
+    else if what == "dots" {
+        if !has(card, "room") && peer != me {
+            let st = call("GET", "/api/veld/control/" + peer, 0);
+            if st.ok { blocked = st.data.blocked; }
+        }
+        dots = 1;
+    }
+    else if what == "info" { open_info(arg); }
+    else if what == "gift" { open_gift_pick(arg); }
+    else if what == "stars" { open_transfer(arg); }
+    else if what == "buy" { buy(gift_to, arg); }
+    else if what == "send" { transfer(); }
+    else if what == "clear" { chat_control("clear", "Скрыть всю переписку у вас?"); }
+    else if what == "both" { chat_control("clearBoth", "Удалить переписку у обоих? Вернуть нельзя."); }
+    else if what == "block" {
+        if blocked { chat_control("unblock", ""); }
+        else { chat_control("block", "Заблокировать? Сообщения и звонки не будут проходить."); }
+    }
+}
+
+// кнопка в панели: под шапкой её не видно и нажать нельзя
+fn side_btn(x, y, w, name, label, solid) {
+    if y < 66 || y > KIT_H - 20 { return 0; }
+    return icon_btn(x, y, w, 46, name, label, solid);
+}
+
+// панель справа: подарки, передача звёзд, информация о группе и канале
+fn side_panel() {
+    let pw = 370;
+    let px = KIT_W - pw - 8;
+    let x = px + 14;
+    let w = pw - 28;
+    gfx_rect(KIT, 0, 0, KIT_W, KIT_H, 0, 0, 90);
+    gfx_shadow(KIT, px, 8, pw, KIT_H - 16, 22, 16, 90);
+    panel(px, 8, pw, KIT_H - 16, 22, TH.panel);
+    var y = 76 - pscroll;
+    var head = "Информация";
+
+    if page == "drive" {
+        head = "FlowDrive";
+        ui_show(e_extra, 0);
+        if drive_note != "" {
+            gfx_text(KIT, x, y, w, 40, one_line(drive_note, w, 12), 12, TH.muted, 1);
+            y += 48;
+        }
+        for i in 0..len(drive_files) {
+            let f = drive_files[i];
+            if y < KIT_H && y + 60 > 8 {
+                if info_row(x, y, w, "drive", one_line(f.name, w - 70, 14), file_weight(f.size)) && y >= 66 { later("drive_send", f.name); }
+            }
+            y += 68;
+        }
+    }
+    else if page == "themes" {
+        head = "Темы";
+        ui_show(e_extra, 0);
+        for i in 0..len(SKINS) {
+            let k = SKINS[i];
+            if y < KIT_H && y + 44 > 8 {
+                if i == skin { gfx_rect(KIT, x, y, w, 44, 16, TH.accent, 45); }
+                else if y >= 66 && kit_hot(x, y, w, 44) { gfx_rect(KIT, x, y, w, 44, 16, TH.field); }
+                // кружок с цветом темы
+                var dot = rgb(107,161,222);
+                var back = rgb(14,15,18);
+                if i > 0 {
+                    if k[3] { dot = hsl(k[1], k[2], 45); back = hsl(k[1], k[2], 92); }
+                    else { dot = hsl(k[1], k[2] * 8 / 5, 70); back = hsl(k[1], k[2], 7); }
+                }
+                gfx_circle(KIT, x + 24, y + 22, 13, back);
+                gfx_circle(KIT, x + 24, y + 22, 7, dot);
+                gfx_border(KIT, x + 11, y + 9, 26, 26, 13, TH.muted);
+                veld_text(KIT, x + 48, y + 10, w - 90, 24, k[0], 14, TH.text);
+                if i == skin { gfx_text(KIT, x + w - 36, y, 24, 44, "✓", 17, TH.accent, 1, 1); }
+                if row_hit(x, y, w, 44) { later("theme", i); }
+            }
+            y += 48;
+        }
+    } else if page == "settings" {
+        head = "Настройки";
+        ui_show(e_extra, 0);
+        if side_btn(x, y, w, "photo", "Обои", 0) { go("walls"); }
+        var state = "выключено";
+        if glass { state = "включено"; }
+        if side_btn(x, y + 56, w, "eye", "Liquid glass: " + state, glass) { glass = !glass; save_config(); }
+        y += 112;
+    } else if page == "gift_pick" {
+        head = "Выберите подарок";
+        ui_show(e_extra, 0);
+        veld_text(KIT, px + pw / 2 - 60, y, 180, 36, stars_line(), 24, TH.text);
+        y += 52;
+        if !has(wallet, "gifts") { gfx_text(KIT, x, y, w, 24, "Подарки на сервере ещё не включены", 13, TH.muted, 1); y += 40; }
+        else {
+            for i in 0..len(wallet.gifts) {
+                let it = wallet.gifts[i];
+                let g = map("type", it.type);
+                var name = it.name;
+                if is_eye(g) || extra_kind(g) != "" { name = gift_title(g); }
+                var left = 1;
+                var sub = "без лимита";
+                if it.total > 0 { left = it.left; sub = "осталось " + str(it.left) + " из " + str(it.total); }
+                if y < KIT_H && y + 250 > 8 {
+                    gift_art(px + pw / 2 - 70, y, 140, g);
+                    gfx_text(KIT, x, y + 146, w, 22, name, 15, TH.text, 1, 1);
+                    gfx_text(KIT, x, y + 168, w, 18, sub, 11, TH.muted, 1);
+                    var label = "Подарить за " + str(it.price) + " звёзд";
+                    if !left { label = "Разобраны"; }
+                    if side_btn(x, y + 194, w, "gift", label, left) && left { later("buy", it); }
+                }
+                y += 256;
+            }
+        }
+        gfx_text(KIT, x, y, w, 22, note, 12, rgb(230,90,90), 1);
+        y += 30;
+    } else if page == "transfer" {
+        head = "Передать звёзды";
+        gfx_text(KIT, x, y, w, 24, "Кому: @" + gift_to, 14, TH.text, 1);
+        veld_text(KIT, px + pw / 2 - 60, y + 36, 180, 36, stars_line(), 24, TH.text);
+        gfx_text(KIT, x, y + 90, w, 20, "Сколько звёзд", 12, TH.muted);
+        ui_show(e_extra, 1);
+        ui_move(e_extra, x, y + 114, w, 28);
+        if side_btn(x, y + 160, w, "star", "Передать", 1) { later("send", 0); }
+        gfx_text(KIT, x, y + 216, w, 22, note, 12, rgb(230,90,90), 1);
+        y += 250;
+    } else {
+        let u = info;
+        avatar(x, y, u);
+        veld_text(KIT, x + 58, y + 10, w - 58, 28, u.display, 17, TH.text);
+        y += 60;
+        var kind = "Группа, участников: ";
+        if u.room == "channel" { kind = "Канал, подписчиков: "; }
+        gfx_text(KIT, x, y, w, 22, kind + str(u.count), 13, TH.muted);
+        y += 28;
+        if u.about != "" { veld_text(KIT, x, y, w, 24, u.about, 13, TH.text); y += 30; }
+        if u.owner {
+            gfx_text(KIT, x, y, w, 20, "Логин нового участника", 12, TH.muted);
+            if y >= 44 && y < KIT_H - 60 { ui_show(e_extra, 1); ui_move(e_extra, x, y + 24, w, 28); }
+            else { ui_show(e_extra, 0); }
+            if side_btn(x, y + 60, w, "user-add", "Добавить участника", 0) {
+                let who = lower(trim(ui_get(e_extra)));
+                if who != "" && call("POST", "/api/veld/rooms/" + info_id + "/add", map("members", [who])).ok { later("info", info_id); }
+            }
+            gfx_text(KIT, x, y + 110, w, 20, note, 12, rgb(230,90,90), 1);
+            y += 136;
+        } else { ui_show(e_extra, 0); }
+        for i in 0..len(u.list) {
+            let k = u.list[i];
+            if y < KIT_H && y + 48 > 8 {
+                avatar(x, y + 2, k);
+                veld_text(KIT, x + 52, y + 4, w - 52, 22, k.display, 14, TH.text);
+                gfx_text(KIT, x + 52, y + 26, w - 52, 18, "@" + k.user, 11, TH.muted);
+                if row_hit(x, y, w, 48) { later("info", k.user); }
+            }
+            y += 52;
+        }
+        if u.owner || u.member {
+            var label = "Покинуть";
+            if u.owner { label = "Удалить для всех"; }
+            if side_btn(x, y + 8, w, "trash", label, 0) { leave_room(info_id, u.owner); }
+            y += 62;
+        }
+    }
+
+    // шапка рисуется последней: прокрученное уходит под неё
+    gfx_rect(KIT, px + 2, 10, pw - 4, 56, 20, TH.panel);
+    gfx_text(KIT, px + 58, 18, pw - 70, 40, head, 16, TH.text, 0, 1);
+    if ibtn(px + 10, 18, "close") { go(""); }
+    let most = max(0, y + pscroll - (KIT_H - 20));
+    if pscroll > most { pscroll = most; KIT_AGAIN = 1; }
+    if KIT_CLICK && KIT_MX >= 0 && KIT_MX < px { go(""); KIT_CLICK = 0; KIT_AGAIN = 1; }
+}
+
+fn profile_side() {
+    ui_show(e_extra, 0);
+    let u = info;
+    let pw = 370;
+    let px = KIT_W - pw - 8;
+    let x = px + 14;
+    let w = pw - 28;
+    let own = u.user == me;
+    gfx_rect(KIT, 0, 0, KIT_W, KIT_H, 0, 0, 90);
+    gfx_shadow(KIT, px, 8, pw, KIT_H - 16, 22, 16, 90);
+    panel(px, 8, pw, KIT_H - 16, 22, TH.panel);
+    var y = 76 - pscroll;
+
+    // большая аватарка, имя, статус
+    let ax = px + pw / 2 - 55;
+    var img = 0;
+    if has(u, "avatar") && type(u.avatar) == "str" { img = picture("/" + u.avatar); }
+    if img { gfx_image(KIT, img, ax, y, 110, 110, 55); }
+    else {
+        gfx_circle(KIT, ax + 55, y + 55, 55, TH.accent);
+        veld_text(KIT, ax + 40, y + 36, 40, 44, "👤", 30, TH.onacc);
+    }
+    gfx_text(KIT, x, y + 118, w, 28, u.display, 19, TH.text, 1, 1);
+    var status = first_of(u, ["role", "badge", "status"]);
+    if type(status) != "str" { status = ""; }
+    if status == "" && first_of(u, ["creator", "isCreator"]) { status = "создатель"; }
+    if status == "" && first_of(u, ["online", "isOnline"]) { status = "в сети"; }
+    gfx_text(KIT, x, y + 146, w, 18, status, 12, TH.muted, 1);
+    y += 174;
+
+    // вкладки
+    var count = 0;
+    if has(u, "gifts") && type(u.gifts) == "array" { count = len(u.gifts); }
+    let half = w / 2;
+    gfx_rect(KIT, x, y, w, 46, 16, TH.field);
+    gfx_rect(KIT, x + info_tab * half, y, half, 46, 16, TH.accent, 40);
+    gfx_border(KIT, x + info_tab * half, y, half, 46, 16, TH.accent, 2);
+    var c0 = TH.muted;
+    var c1 = TH.muted;
+    if info_tab == 0 { c0 = TH.accent; } else { c1 = TH.accent; }
+    gfx_text(KIT, x, y, half, 46, "О себе", 14, c0, 1, 1);
+    gfx_text(KIT, x + half, y, half, 46, "Подарки " + str(count), 14, c1, 1, 1);
+    if row_hit(x, y, half, 46) { info_tab = 0; pscroll = 0; }
+    if row_hit(x + half, y, half, 46) { info_tab = 1; pscroll = 0; }
+    y += 54;
+
+    if info_tab == 0 {
+        if info_row(x, y, w, "@", "@" + u.user, "Имя пользователя") { ui_clipboard_set("@" + u.user); }
+        y += 68;
+        if has(u, "bio") && type(u.bio) == "str" && u.bio != "" {
+            info_row(x, y, w, "user", u.bio, "О себе");
+            y += 68;
+        }
+        let date = full_date(first_of(u, ["created", "createdAt", "created_at", "registered", "joined", "date"]));
+        if date != "" {
+            info_row(x, y, w, "date", date, "Дата регистрации");
+            y += 68;
+        }
+        if own {
+            if info_row(x, y, w, "edit", "Изменить профиль", "") { show_page("profile"); }
+            y += 56;
+        } else {
+            if info_row(x, y, w, "star", "Передать звёзды", "") { later("stars", u.user); }
+            y += 56;
+            if info_row(x, y, w, "edit", "Написать", "") { to_chat(u); }
+            y += 56;
+        }
+    } else {
+        if !own {
+            if info_row(x, y, w, "star", "Подарить подарок", "") { later("gift", u.user); }
+            y += 56;
+        }
+        if !count { gfx_text(KIT, x, y, w, 30, "Подарков пока нет", 13, TH.muted, 1); y += 34; }
+        let cell = (w - 16) / 3;
+        for i in 0..count {
+            let g = u.gifts[i];
+            let gx = x + i % 3 * (cell + 8);
+            let gy = y + i / 3 * 144;
+            if gy < KIT_H && gy + 136 > 60 {
+                gfx_rect(KIT, gx, gy, cell, 136, 16, TH.field);
+                gift_art(gx + (cell - 90) / 2, gy + 8, 90, g);
+                gfx_text(KIT, gx, gy + 102, cell, 28, gift_title(g), 10, TH.text, 1, 1);
+                if row_hit(gx, gy, cell, 136) { open_gift(g, own); }
+            }
+        }
+        y += (count + 2) / 3 * 144;
+    }
+
+    // шапка рисуется последней: прокрученное уходит под неё
+    gfx_rect(KIT, px + 2, 10, pw - 4, 56, 20, TH.panel);
+    gfx_text(KIT, px + 58, 18, pw - 70, 40, "Информация", 16, TH.text, 0, 1);
+    if ibtn(px + 10, 18, "close") { go(""); }
+    let most = max(0, y + pscroll - (KIT_H - 20));
+    if pscroll > most { pscroll = most; KIT_AGAIN = 1; }
+    // щелчок мимо панели закрывает её
+    if KIT_CLICK && KIT_MX >= 0 && KIT_MX < px { go(""); KIT_CLICK = 0; KIT_AGAIN = 1; }
+}

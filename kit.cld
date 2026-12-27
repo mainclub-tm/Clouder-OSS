@@ -19,7 +19,10 @@ var KIT_DOWN = 0;
 var KIT_CLICK = 0;
 var KIT_WHEEL = 0;
 var KIT_KEY = 0;
-var KIT_LOCK = 0;       // 1: widgets ignore the mouse (under a popup)
+var KIT_RIGHT = 0;
+var KIT_LOCK = 0;
+var KIT_RECTS = [];
+var KIT_LAST = "";       // 1: widgets ignore the mouse (under a popup)
 var KIT_HAND = 0;
 var KIT_AGAIN = 1;
 var KIT_EVENT = map("kind", "");
@@ -62,12 +65,20 @@ fn kit_next() {
     var wait = -1;
     if KIT_AGAIN { wait = 0; }
     KIT_AGAIN = 0;
+    var moved = 0;
+    var began = 0;          // when the first event arrived
     while 1 {
         let e = ui_wait(wait);
-        if type(e) != "map" { break; }
+        if type(e) != "map" {
+            if moved { moved = 0; wait = -1; continue; }
+            break;
+        }
+        let idle = wait;
         wait = 0;
+        if !began { began = time(); }
         KIT_EVENT = e;
         let k = e.kind;
+        moved = k == "mousemove" || k == "mouseleave";
         if k == "close" && e.win == KIT_WIN {
             ui_close(KIT_WIN);
             return 0;
@@ -80,6 +91,7 @@ fn kit_next() {
         } else if k == "mousemove" {
             KIT_MX = e.x;
             KIT_MY = e.y;
+            if idle != 0 && !KIT_DOWN && kit_hover() == KIT_LAST { wait = idle; continue; }
         } else if k == "mouseleave" {
             KIT_MX = -1;
             KIT_MY = -1;
@@ -96,30 +108,47 @@ fn kit_next() {
             KIT_MY = e.y;
             KIT_CLICK = 1;
             break;
+        } else if k == "mouseup" && e.key == 2 {
+            KIT_MX = e.x; KIT_MY = e.y; KIT_RIGHT = 1;
+            break;
         } else if k == "wheel" {
             KIT_WHEEL += e.key;
         } else if k == "key" {
             KIT_KEY = e.key;
             break;
         }
+        // a moving mouse sends events without a pause: draw a frame anyway
+        if time() - began >= 10 { break; }
     }
     return 1;
 }
 
 fn kit_begin() {
     KIT_HAND = 0;
+    KIT_RECTS = [];
     draw_clear(KIT, TH.bg);
 }
 
 fn kit_end() {
     ui_cursor(KIT, KIT_HAND);
+    KIT_LAST = kit_hover();
     if KIT_CLICK || KIT_WHEEL || KIT_KEY { KIT_AGAIN = 1; }   // show the new state
 }
 
 // ---------- mouse
 fn kit_inside(px, py, x, y, w, h) { return px >= x && py >= y && px < x + w && py < y + h; }
 
+fn kit_hover() {
+    var s = "";
+    for i in 0..len(KIT_RECTS) {
+        let r = KIT_RECTS[i];
+        if kit_inside(KIT_MX, KIT_MY, r[0], r[1], r[2], r[3]) { s = s + str(i) + ","; }
+    }
+    return s;
+}
+
 fn kit_hot(x, y, w, h) {
+    push(KIT_RECTS, [x, y, w, h]);
     if KIT_LOCK || !kit_inside(KIT_MX, KIT_MY, x, y, w, h) { return 0; }
     KIT_HAND = 1;
     return 1;

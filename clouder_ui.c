@@ -10,6 +10,7 @@
 #include <mmsystem.h>
 #include <winhttp.h>
 #include "clouder_ext.h"
+#include "clouder_gpu.h"
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -35,12 +36,10 @@ typedef struct {
     COLORREF fg, bg;
     HBRUSH brush;
     HFONT font;
-    HDC dc;                         /* canvas */
-    HBITMAP bmp;
-    int cw, ch;                     /* canvas bitmap size in pixels */
     int moves;                      /* canvas reports mouse moves */
     int hand;                       /* canvas shows the hand cursor */
     int tracking;                   /* waiting for the mouse to leave */
+    int dirty;                      /* canvas has changes not yet on screen */
 } Item;
 
 static Item items[MAX_ITEMS];
@@ -127,8 +126,7 @@ static int id_of(HWND h) {
 static void release(Item *it) {
     if (it->brush) DeleteObject(it->brush);
     if (it->font) DeleteObject(it->font);
-    if (it->dc) DeleteDC(it->dc);
-    if (it->bmp) DeleteObject(it->bmp);
+    if (it->kind == K_CANVAS && it->h) gpu_drop(it->h);
     memset(it, 0, sizeof *it);
 }
 
@@ -143,38 +141,14 @@ static void post(const char *kind, int id, int x, int y, int key) {
 
 /* ---------------------------------------------------------- canvas */
 
-static void canvas_resize(Item *it, int w, int h) {
-    HDC screen, dc;
-    HBITMAP bmp;
-    RECT all;
-    if (w <= it->cw && h <= it->ch) return;
-    if (w < it->cw) w = it->cw;
-    if (h < it->ch) h = it->ch;
-    screen = GetDC(0);
-    dc = CreateCompatibleDC(screen);
-    bmp = CreateCompatibleBitmap(screen, w, h);
-    ReleaseDC(0, screen);
-    SelectObject(dc, bmp);
-    all.left = 0; all.top = 0; all.right = w; all.bottom = h;
-    FillRect(dc, &all, (HBRUSH)GetStockObject(WHITE_BRUSH));
-    if (it->dc) {
-        BitBlt(dc, 0, 0, it->cw, it->ch, it->dc, 0, 0, SRCCOPY);
-        DeleteDC(it->dc);
-        DeleteObject(it->bmp);
-    }
-    it->dc = dc; it->bmp = bmp; it->cw = w; it->ch = h;
-}
-
 static LRESULT CALLBACK canvas_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     int id = id_of(h);
     int x = U(GET_X_LPARAM(lp)), y = U(GET_Y_LPARAM(lp));
     if (!id) return DefWindowProcW(h, msg, wp, lp);
     switch (msg) {
     case WM_PAINT: {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(h, &ps);
-        BitBlt(dc, 0, 0, items[id].cw, items[id].ch, items[id].dc, 0, 0, SRCCOPY);
-        EndPaint(h, &ps);
+        ValidateRect(h, 0);
+        gpu_present(h);
         return 0;
     }
     case WM_ERASEBKGND: return 1;
@@ -225,7 +199,6 @@ static void layout(int win) {
         if (c->bottom) { if (c->top) height += dy; else y += dy; }
         if (width < 1) width = 1;
         if (height < 1) height = 1;
-        if (c->kind == K_CANVAS) canvas_resize(c, S(width), S(height));
         MoveWindow(c->h, S(x), S(y), S(width), S(c->kind == K_COMBO ? 300 : height), TRUE);
     }
     InvalidateRect(w->h, 0, TRUE);
@@ -319,9 +292,11 @@ static void start(void) {
     if (started) return;
     started = 1;
     SetProcessDPIAware();
+    timeBeginPeriod(1);             /* short waits last 1 ms, not up to 16 ms */
     screen = GetDC(0);
     dpi = GetDeviceCaps(screen, LOGPIXELSX);
     ReleaseDC(0, screen);
+    gpu_scale(dpi);
     InitCommonControlsEx(&icc);
     wc.cbSize = sizeof wc;
     wc.hInstance = GetModuleHandleW(0);
@@ -342,11 +317,67 @@ static void start(void) {
 
 /* ---------------------------------------------------------- message loop */
 
+/* put finished drawings on screen now: WM_PAINT alone has the lowest
+ * priority and waits behind mouse and timer messages */
+/* F12 frame meter: where the time of a frame goes, shown in the title bar */
+static int prof_on, prof_frames;
+static long long prof_sum[4], prof_start;       /* shapes, glass, text, idle */
+static WCHAR prof_title[128];
+
+long long prof_now(void) {
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return t.QuadPart;
+}
+void prof_add(int what, long long since) { prof_sum[what] += prof_now() - since; }
+
+static void prof_reset(void) {
+    memset(prof_sum, 0, sizeof prof_sum);
+    prof_frames = 0;
+    prof_start = prof_now();
+}
+
+static void prof_frame(HWND window) {
+    LARGE_INTEGER f;
+    long long passed = prof_now() - prof_start, ms[4];
+    WCHAR text[200];
+    int i;
+    prof_frames++;
+    QueryPerformanceFrequency(&f);
+    if (passed < f.QuadPart) return;            /* once a second */
+    for (i = 0; i < 4; i++) ms[i] = prof_sum[i] * 1000 / f.QuadPart / prof_frames;
+    i = (int)((passed - prof_sum[3]) * 1000 / f.QuadPart / prof_frames);
+    wsprintfW(text, L"%s FPS %d | frame %d ms: shapes %d, glass %d, text %d, other %d",
+              gpu_hardware() ? L"GPU" : L"CPU", (int)(prof_frames * f.QuadPart / passed), i, (int)ms[0], (int)ms[1], (int)ms[2],
+              (int)(i - ms[0] - ms[1] - ms[2]));
+    SetWindowTextW(window, text);
+    prof_reset();
+}
+
+static void present(void) {
+    int i;
+    HWND drawn = 0;
+    for (i = 1; i < MAX_ITEMS; i++)
+        if (items[i].kind == K_CANVAS && items[i].dirty) {
+            items[i].dirty = 0;
+            UpdateWindow(items[i].h);
+            drawn = GetAncestor(items[i].h, GA_ROOT);
+        }
+    if (drawn && prof_on) prof_frame(drawn);
+}
+
 void ui_pump(void) {
     MSG m;
+    present();
     while (PeekMessageW(&m, 0, 0, 0, PM_REMOVE)) {
         HWND root = m.hwnd ? GetAncestor(m.hwnd, GA_ROOT) : 0;
         int win = id_of(root), id = id_of(m.hwnd);
+        if (win && m.message == WM_KEYDOWN && m.wParam == VK_F12) {
+            prof_on = !prof_on;
+            if (prof_on) { GetWindowTextW(root, prof_title, 128); prof_reset(); }
+            else SetWindowTextW(root, prof_title);
+            InvalidateRect(root, 0, FALSE);
+        }
         if (win && m.message == WM_KEYDOWN) {
             int kind = id ? items[id].kind : 0;
             int ctrl = GetKeyState(VK_CONTROL) < 0;
@@ -371,7 +402,11 @@ void ui_pump(void) {
     }
 }
 
-void ui_idle(int ms) { MsgWaitForMultipleObjects(0, 0, FALSE, (DWORD)ms, QS_ALLINPUT); }
+void ui_idle(int ms) {
+    long long since = prof_now();
+    MsgWaitForMultipleObjects(0, 0, FALSE, (DWORD)ms, QS_ALLINPUT);
+    prof_add(3, since);
+}
 
 /* the interpreter is stopping with an error */
 void CLD_ABI cld_on_die(const char *message, const char *extra) {
@@ -423,7 +458,6 @@ static int control(int win, int kind, const WCHAR *cls, DWORD style, DWORD ex,
     c->x = x; c->y = y; c->w = w; c->hh = h;
     c->left = 1; c->top = 1;
     c->base_w = parent->base_w; c->base_h = parent->base_h;
-    if (kind == K_CANVAS) canvas_resize(c, S(w), S(h));
     quiet++;
     c->h = CreateWindowExW(ex, cls, t, WS_CHILD | WS_VISIBLE | style, S(x), S(y), S(w),
                            S(kind == K_COMBO ? 300 : h), parent->h, 0, GetModuleHandleW(0), 0);
@@ -431,6 +465,7 @@ static int control(int win, int kind, const WCHAR *cls, DWORD style, DWORD ex,
     cld_free(t);
     if (!c->h) die("ui: cannot create a control", 0);
     if (kind == K_CANVAS) SetWindowPos(c->h, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    else SetWindowPos(c->h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);  /* keep controls above the canvas */
     SendMessageW(c->h, WM_SETFONT, (WPARAM)ui_font_default, TRUE);
     layout(win);
     return id;
@@ -656,6 +691,11 @@ FN(f_move) {                        /* ui_move(id, x, y, width, height) */
         Item *p = &items[c->win];
         RECT r;
         GetClientRect(p->h, &r);
+        /* redraw loops call this every frame: moving nothing would only flicker */
+        if (c->x == x && c->y == y && c->w == w && c->hh == h && c->base_w == U(r.right) && c->base_h == U(r.bottom)) {
+            ret_int(out, 0);
+            return;
+        }
         c->x = x; c->y = y; c->w = w; c->hh = h;
         c->base_w = U(r.right); c->base_h = U(r.bottom);
         layout(c->win);
@@ -861,17 +901,13 @@ static Item *canvas(i64 id) {
     if (c->kind != K_CANVAS) die("draw: a canvas is expected", 0);
     return c;
 }
-static void changed(Item *c) { InvalidateRect(c->h, 0, FALSE); }
+static void changed(Item *c) { c->dirty = 1; InvalidateRect(c->h, 0, FALSE); }
 
 FN(f_rgb) { ret_int(out, ((INT(0) & 255) << 16) | ((INT(1) & 255) << 8) | (INT(2) & 255)); }
 
 FN(f_draw_clear) {
     Item *c = canvas(INT(0));
-    RECT r = { 0, 0, 0, 0 };
-    HBRUSH b = CreateSolidBrush(color_of(INT(1)));
-    r.right = c->cw; r.bottom = c->ch;
-    FillRect(c->dc, &r, b);
-    DeleteObject(b);
+    gpu_clear(c->h, (unsigned)INT(1));
     changed(c);
     ret_int(out, 0);
 }
@@ -879,12 +915,8 @@ FN(f_draw_clear) {
 /* draw_line(canvas, x1, y1, x2, y2, color, width) */
 FN(f_draw_line) {
     Item *c = canvas(INT(0));
-    HPEN pen = CreatePen(PS_SOLID, argc > 6 ? S(INT(6)) : S(1), color_of(INT(5)));
-    HGDIOBJ old = SelectObject(c->dc, pen);
-    MoveToEx(c->dc, S(INT(1)), S(INT(2)), 0);
-    LineTo(c->dc, S(INT(3)), S(INT(4)));
-    SelectObject(c->dc, old);
-    DeleteObject(pen);
+    gpu_line(c->h, (float)INT(1), (float)INT(2), (float)INT(3), (float)INT(4), (unsigned)INT(5),
+             argc > 6 ? (float)INT(6) : 1.0f, 255);
     changed(c);
     ret_int(out, 0);
 }
@@ -892,19 +924,12 @@ FN(f_draw_line) {
 /* shape(canvas, x, y, width, height, color): filled */
 static void shape(i64 argc, const i64 *v, const i64 *t, int kind) {
     Item *c = canvas(INT(0));
-    int x = S(INT(1)), y = S(INT(2)), x2 = x + S(INT(3)), y2 = y + S(INT(4));
-    COLORREF color = color_of(INT(5));
-    HBRUSH brush = CreateSolidBrush(color);
-    HPEN pen = CreatePen(PS_SOLID, 1, color);
-    HGDIOBJ old_brush = SelectObject(c->dc, kind == 3 ? GetStockObject(NULL_BRUSH) : (HGDIOBJ)brush);
-    HGDIOBJ old_pen = SelectObject(c->dc, pen);
-    if (kind == 0 || kind == 3) Rectangle(c->dc, x, y, x2, y2);
-    else if (kind == 1) Ellipse(c->dc, x, y, x2, y2);
-    else RoundRect(c->dc, x, y, x2, y2, S(16), S(16));
-    SelectObject(c->dc, old_brush);
-    SelectObject(c->dc, old_pen);
-    DeleteObject(brush);
-    DeleteObject(pen);
+    float x = (float)INT(1), y = (float)INT(2), w = (float)INT(3), h = (float)INT(4);
+    unsigned color = (unsigned)INT(5);
+    if (kind == 0) gpu_rect(c->h, x, y, w, h, 0, color, 255);
+    else if (kind == 1) gpu_ellipse(c->h, x, y, w, h, color, 255);
+    else if (kind == 2) gpu_rect(c->h, x, y, w, h, 8, color, 255);
+    else gpu_border(c->h, x + 0.5f, y + 0.5f, w - 1, h - 1, 0, color, 1, 255);
     changed(c);
 }
 FN(f_draw_rect) { shape(argc, v, t, 0); ret_int(out, 0); }
@@ -912,24 +937,12 @@ FN(f_draw_circle) { shape(argc, v, t, 1); ret_int(out, 0); }
 FN(f_draw_round) { shape(argc, v, t, 2); ret_int(out, 0); }
 FN(f_draw_frame) { shape(argc, v, t, 3); ret_int(out, 0); }
 
-static HFONT draw_font(int size) {
-    return CreateFontW(-S(size), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
-                       0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
-}
-
 /* draw_text(canvas, x, y, text, color, size) */
 FN(f_draw_text) {
     Item *c = canvas(INT(0));
     WCHAR *w = wide(STR(3));
-    HFONT font = draw_font(argc > 5 ? (int)INT(5) : 14);
-    HGDIOBJ old = SelectObject(c->dc, font);
-    RECT r = { 0, 0, 0, 0 };
-    r.left = S(INT(1)); r.top = S(INT(2)); r.right = r.left + 10000; r.bottom = r.top + 10000;
-    SetBkMode(c->dc, TRANSPARENT);
-    SetTextColor(c->dc, color_of(INT(4)));
-    DrawTextW(c->dc, w, -1, &r, DT_LEFT | DT_TOP | DT_NOPREFIX | DT_EXPANDTABS);
-    SelectObject(c->dc, old);
-    DeleteObject(font);
+    gpu_text(c->h, w, (float)INT(1), (float)INT(2), 10000, 10000,
+             argc > 5 ? (float)INT(5) : 14.0f, 0, (unsigned)INT(4), 0, 0);
     cld_free(w);
     changed(c);
     ret_int(out, 0);
@@ -937,18 +950,13 @@ FN(f_draw_text) {
 
 /* draw_measure(canvas, text, size, max_width) -> [width, height] of wrapped text */
 FN(f_draw_measure) {
-    Item *c = canvas(INT(0));
     WCHAR *w = wide(STR(1));
-    HFONT font = draw_font((int)INT(2));
-    HGDIOBJ old = SelectObject(c->dc, font);
-    RECT r = { 0, 0, 0, 0 };
+    float width = 0, height = 0;
     Arr *a = cld_array();
-    r.right = S(INT(3));
-    DrawTextW(c->dc, w, -1, &r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS);
-    cld_push_val(a, U(r.right), V_INT);
-    cld_push_val(a, U(r.bottom), V_INT);
-    SelectObject(c->dc, old);
-    DeleteObject(font);
+    canvas(INT(0));
+    gpu_measure(w, (float)INT(2), 0, (float)INT(3), &width, &height);
+    cld_push_val(a, (i64)(width + 0.999f), V_INT);
+    cld_push_val(a, (i64)(height + 0.999f), V_INT);
     cld_free(w);
     ret_arr(out, a);
 }
@@ -957,47 +965,28 @@ FN(f_draw_measure) {
 FN(f_draw_wrap) {
     Item *c = canvas(INT(0));
     WCHAR *w = wide(STR(4));
-    HFONT font = draw_font((int)INT(6));
-    HGDIOBJ old = SelectObject(c->dc, font);
-    RECT r = { 0, 0, 0, 0 };
-    r.left = S(INT(1)); r.top = S(INT(2)); r.right = r.left + S(INT(3)); r.bottom = r.top + 10000;
-    SetBkMode(c->dc, TRANSPARENT);
-    SetTextColor(c->dc, color_of(INT(5)));
-    DrawTextW(c->dc, w, -1, &r, DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS);
-    SelectObject(c->dc, old);
-    DeleteObject(font);
+    gpu_text(c->h, w, (float)INT(1), (float)INT(2), (float)INT(3), 10000, (float)INT(6), 0,
+             (unsigned)INT(5), 0, 0);
     cld_free(w);
     changed(c);
     ret_int(out, 0);
 }
 
 /* draw_image(canvas, bmp_path, x, y) */
+int gfx_draw_file(HWND canvas, const char *path, float x, float y);     /* clouder_gfx.c */
 FN(f_draw_image) {
     Item *c = canvas(INT(0));
-    WCHAR *path = wide(STR(1));
-    HBITMAP b = LoadImageW(0, path, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
-    cld_free(path);
-    if (b) {
-        BITMAP info;
-        HDC dc = CreateCompatibleDC(c->dc);
-        HGDIOBJ old = SelectObject(dc, b);
-        GetObjectW(b, sizeof info, &info);
-        StretchBlt(c->dc, S(INT(2)), S(INT(3)), S(info.bmWidth), S(info.bmHeight),
-                   dc, 0, 0, info.bmWidth, info.bmHeight, SRCCOPY);
-        SelectObject(dc, old);
-        DeleteDC(dc);
-        DeleteObject(b);
-        changed(c);
-    }
-    ret_int(out, b != 0);
+    int ok = gfx_draw_file(c->h, STR(1), (float)INT(2), (float)INT(3));
+    if (ok) changed(c);
+    ret_int(out, ok);
 }
 
 FN(f_mouse_moves) { canvas(INT(0))->moves = INT(1) != 0; ret_int(out, 0); }
 
 /* ---------------------------------------------------------- used by clouder_gfx.c */
 
-void *ui_canvas_dc(i64 id, int *scale) { Item *c = canvas(id); *scale = dpi; return c->dc; }
-void ui_canvas_changed(i64 id) { changed(canvas(id)); }
+/* the window of a canvas that is about to be drawn on */
+void *ui_canvas_window(i64 id) { Item *c = canvas(id); changed(c); return c->h; }
 void *ui_window_handle(i64 id) { return window_item(id)->h; }
 
 /* ui_cursor(canvas, hand) */

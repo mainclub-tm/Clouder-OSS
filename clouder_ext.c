@@ -102,6 +102,16 @@ static int q_head, q_count;
 
 void cld_post(Event e) {
     cld_gc_root(queue, sizeof queue);
+    /* merge with the newest event, so a slow frame does not build a backlog.
+     * Moves with a button held stay: drawing programs need every point. */
+    if (q_count) {
+        Event *last = &queue[(q_head + q_count - 1) % QUEUE];
+        if (last->id == e.id && last->win == e.win && strcmp(last->kind, e.kind) == 0) {
+            if (strcmp(e.kind, "resize") == 0 ||
+                (strcmp(e.kind, "mousemove") == 0 && !e.key && !last->key)) { *last = e; return; }
+            if (strcmp(e.kind, "wheel") == 0) { last->key += e.key; return; }
+        }
+    }
     if (q_count == QUEUE) {                 /* drop the oldest */
         cld_free(queue[q_head].text);
         q_head = (q_head + 1) % QUEUE;
@@ -662,6 +672,8 @@ FN(f_json_decode) {
     else *out = r;
 }
 
+#include "clouder_call.c"                /* voice calls, built as part of this file */
+
 static const CldEntry functions[] = {
     { "dir_list", f_dir_list, 1, 1 },
     { "net_listen", f_net_listen, 1, 1 },
@@ -684,6 +696,7 @@ const CldEntry *CLD_ABI cld_ext_find(const char *name) {
     for (e = gfx_functions; e->name; e++) if (strcmp(e->name, name) == 0) return e;
     for (e = crypto_functions; e->name; e++) if (strcmp(e->name, name) == 0) return e;
     for (e = files_functions; e->name; e++) if (strcmp(e->name, name) == 0) return e;
+    for (e = call_functions; e->name; e++) if (strcmp(e->name, name) == 0) return e;
     for (e = gc_functions; e->name; e++) if (strcmp(e->name, name) == 0) return e;
     return 0;
 }

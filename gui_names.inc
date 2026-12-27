@@ -68,7 +68,7 @@
     { "gfx_rect", f_nogui, 0, 64 },
     { "gfx_gradient", f_nogui, 0, 64 },
     { "gfx_border", f_nogui, 0, 64 },
-    { "gfx_shadow", f_nogui, 0, 64 },
+    { "gfx_shadow", f_nogui, 0, 64 }, { "gfx_glass", f_nogui, 0, 64 }, { "veld_mci", f_nogui, 0, 64 }, { "veld_text", f_nogui, 0, 64 }, { "veld_video", f_nogui, 0, 64 }, { "veld_post", f_nogui, 0, 64 },
     { "gfx_circle", f_nogui, 0, 64 },
     { "gfx_line", f_nogui, 0, 64 },
     { "gfx_text", f_nogui, 0, 64 },
