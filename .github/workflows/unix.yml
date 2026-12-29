@@ -1,0 +1,35 @@
+name: Linux and BSD
+on: [push, pull_request]
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - run: CC=${{ matrix.cc }} sh build.sh && sh tests/run.sh
+  bsd:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [freebsd, openbsd, netbsd, dragonflybsd]
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.os == 'freebsd'
+        uses: vmactions/freebsd-vm@v1
+        with:
+          run: sh build.sh && sh tests/run.sh
+      - if: matrix.os == 'openbsd'
+        uses: vmactions/openbsd-vm@v1
+        with:
+          run: sh build.sh && sh tests/run.sh
+      - if: matrix.os == 'netbsd'
+        uses: vmactions/netbsd-vm@v1
+        with:
+          run: sh build.sh && sh tests/run.sh
+      - if: matrix.os == 'dragonflybsd'
+        uses: vmactions/dragonflybsd-vm@v1
+        with:
+          run: sh build.sh && sh tests/run.sh

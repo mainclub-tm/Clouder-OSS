@@ -1,0 +1,2 @@
+Error (line 4): recursion is too deep
+exit 1

@@ -1,0 +1,28 @@
+use "../game.cld"
+
+act main() {
+    println(g_sin(0), " ", g_sin(30), " ", g_sin(90), " ", g_sin(270), " ", g_cos(180));
+    println(g_angle(0,0,10,0), " ", g_angle(0,0,10,10), " ", g_angle(0,0,0,10), " ", g_angle(0,0,-10,0), " ", g_angle(0,0,0,-10));
+    println(g_turn(350, 20, 10), " ", g_wrap(-1, 0, 10), " ", g_pingpong(13, 10), " ", g_remap(5, 0, 10, 0, 100));
+    println(g_rects_hit(0,0,10,10, 5,5,10,10), " ", g_rects_hit(0,0,10,10, 10,0,5,5), " ", g_circle_rect_hit(15,5,5, 0,0,10,10), " ", g_lines_hit(0,0,10,10, 0,10,10,0));
+    seal t = g_tile_load(["..#..", "..#..", "....."]);
+    println(len(g_find_path(t, 0, 0, 4, 0)), " ", len(g_find_path(t, 0, 0, 2, 0)), " ", g_tile_count(t, 1), " ", g_tile_neighbors(t, 1, 0, 1));
+    seal p = g_entity(0, 0, 10, 10);
+    seal floor = [g_entity(0, 20, 100, 10)];
+    each i : 0 ~> 10 { g_gravity(p, 2, 8); g_move_solid(p, floor); }
+    println(p.y, " ", p.ground, " ", g_jump(p, 12), " ", p.vy);
+    box list = [g_entity(5, 5, 2, 2), g_entity(50, 50, 2, 2)];
+    list[0].alive = 0;
+    println(g_nearest(0, 0, list), " ", len(g_remove_dead(list)));
+    box inv = map();
+    g_inv_add(inv, "key", 2);
+    println(g_inv_take(inv, "key", 3), " ", g_inv_take(inv, "key", 2), " ", g_inv_count(inv, "key"));
+    box sparks = [];
+    g_emit(sparks, 0, 0, 5, 3, 2, 0);
+    g_particles_update(sparks, 0);
+    g_particles_update(sparks, 0);
+    println(len(sparks));
+    g_save("game_test.sav", map("lvl", 3));
+    println(g_load_save("game_test.sav", 0).lvl, " ", g_load_save("no.sav", 7));
+    delete_file("game_test.sav");
+}

@@ -1,0 +1,6 @@
+act fib(n) { when n < 2 { give n; } give fib(n - 1) + fib(n - 2); }
+act main() {
+    box s = 0;
+    each i : 0 ~> 30000000 { s += i % 7; }
+    println(fib(32), s);
+}

@@ -1,0 +1,179 @@
+// gallery.cld - demo of kit.cld: pictures from a folder, cards, widgets, themes.
+//     clouder.exe gallery.cld        (run it from the folder with "images")
+use "kit.cld"
+
+box page = 0;
+box folder = "images";
+box thumbs = [];        // {"path", "name", "img"}
+box scroll = 0;
+box opened = -1;        // picture shown large
+box full = 0;           // its image id
+box volume = 60;
+box notify = 1;
+box clicks = 0;
+box name_box = 0;
+
+act file_name(path) {
+    seal parts = split(path, "/");
+    give parts[len(parts) - 1];
+}
+
+act load_folder(dir) {
+    each i : 0 ~> len(thumbs) { img_free(thumbs[i].img); }
+    thumbs = [];
+    folder = dir;
+    scroll = 0;
+    seal paths = kit_images_in(dir);
+    each i : 0 ~> min(len(paths), 200) {
+        seal id = img_load(paths[i], 640);           // a small copy: fast to draw
+        when id { push(thumbs, map("path", paths[i], "name", file_name(paths[i]), "img", id)); }
+    }
+}
+
+act choose_folder() {
+    seal file = ui_open_file();                      // pick any picture of the folder
+    when file == "" { give 0; }
+    seal parts = split(file, "\\");
+    pop(parts);
+    load_folder(join(parts, "/"));
+}
+
+act show_picture(i) {
+    when full { img_free(full); full = 0; }
+    opened = i;
+    when i >= 0 { full = img_load(thumbs[i].path, 2048); }
+}
+
+act gallery_page(x, y, w) {
+    seal gap = 20;
+    seal columns = max(1, (w + gap) / 240);
+    seal tw = (w - gap * (columns - 1)) / columns;
+    seal th = tw * 2 / 3;
+    seal rows = (len(thumbs) + columns - 1) / columns;
+    seal lowest = max(0, rows * (th + gap) - (KIT_H - y));
+    scroll = max(0, min(lowest, scroll - KIT_WHEEL * 60));
+
+    each i : 0 ~> len(thumbs) {
+        seal tx = x + (i % columns) * (tw + gap);
+        seal ty = y + (i / columns) * (th + gap) - scroll;
+        when ty + th < 0 || ty > KIT_H { skip; }
+        box lift = 0;
+        when KIT_MY >= y && kit_hot(tx, ty, tw, th) { lift = 4; }
+        gfx_shadow(KIT, tx, ty - lift, tw, th, 14, 8 + lift * 2, TH.shadow);
+        gfx_image(KIT, thumbs[i].img, tx, ty - lift, tw, th, 14);
+        when lift {
+            gfx_rect(KIT, tx + 8, ty + th - 40 - lift, tw - 16, 32, 10, rgb(0, 0, 0), 160);
+            gfx_text(KIT, tx + 18, ty + th - 40 - lift, tw - 36, 32, thumbs[i].name, 13, rgb(255, 255, 255));
+        }
+        when KIT_PY >= y && kit_clicked(tx, ty, tw, th) { show_picture(i); }
+    }
+
+    // the header lies over the scrolled pictures
+    gfx_rect(KIT, x - 16, 0, w + 32, y - 8, 0, TH.bg);
+    kit_heading(x, 22, w - 190, "Галерея");
+    kit_muted(x, 62, w - 190, str(len(thumbs)) + " фото у папці " + folder);
+    when kit_button(x + w - 170, 34, 170, 40, "Інша папка...") { choose_folder(); }
+    when len(thumbs) == 0 {
+        kit_card(x, y, w, 110);
+        kit_label(x + 24, y + 24, w - 48, "Тут ще немає картинок", 17, TH.text);
+        kit_muted(x + 24, y + 64, w - 48, "Покладіть PNG або JPG у папку images поруч із програмою.");
+    }
+}
+
+act widgets_page(x, y, w) {
+    kit_heading(x, 22, w, "Елементи");
+    kit_muted(x, 62, w, "Кнопки, перемикачі, повзунки та поля вводу");
+    seal half = (w - 20) / 2;
+
+    kit_card(x, y, half, 190);
+    kit_label(x + 24, y + 18, half - 48, "Кнопки", 17, TH.text);
+    when kit_button(x + 24, y + 70, 150, 42, "Натисни мене") { clicks += 1; }
+    when kit_ghost_button(x + 186, y + 70, 110, 42, "Скинути") { clicks = 0; }
+    kit_muted(x + 24, y + 140, half - 48, "Натискань: " + str(clicks));
+
+    seal rx = x + half + 20;
+    kit_card(rx, y, half, 190);
+    kit_label(rx + 24, y + 18, half - 48, "Налаштування", 17, TH.text);
+    kit_label(rx + 24, y + 68, 180, "Сповіщення", 14, TH.text);
+    notify = kit_toggle(rx + half - 72, y + 69, notify);
+    kit_label(rx + 24, y + 112, 180, "Гучність " + str(volume) + "%", 14, TH.text);
+    volume = kit_slider(rx + 24, y + 154, half - 48, volume);
+
+    kit_card(x, y + 210, w, 150);
+    kit_label(x + 24, y + 228, w - 48, "Поле вводу", 17, TH.text);
+    gfx_rect(KIT, x + 24, y + 278, 320, 40, 10, TH.hover);
+    ui_move(name_box, x + 36, y + 288, 296, 22);
+    seal name = ui_get(name_box);
+    box hello = "Введіть своє ім'я";
+    when name != "" { hello = "Привіт, " + name + "!"; }
+    kit_label(x + 368, y + 284, w - 392, hello, 15, TH.muted);
+
+    kit_muted(x, y + 380, w, "Пам'ять інтерпретатора: " + str(mem_used() / 1024) +
+              " КБ, прибирань сміття: " + str(gc_runs()));
+}
+
+act about_page(x, y, w) {
+    kit_heading(x, 22, w, "Про програму");
+    kit_card(x, y, w, 170);
+    kit_label(x + 24, y + 24, w - 48, "Clouder UI", 22, TH.text);
+    kit_muted(x + 24, y + 72, w - 48, "Увесь інтерфейс цього вікна написаний на мові Clouder.");
+    kit_muted(x + 24, y + 100, w - 48, "Віджети лежать у kit.cld, їх можна змінювати під себе.");
+}
+
+act popup() {
+    KIT_LOCK = 0;
+    seal n = len(thumbs);
+    gfx_rect(KIT, 0, 0, KIT_W, KIT_H, 0, rgb(0, 0, 0), 215);
+    gfx_image(KIT, full, 90, 60, KIT_W - 180, KIT_H - 130, 0, 255, 1);
+    gfx_text(KIT, 0, KIT_H - 56, KIT_W, 36, thumbs[opened].name, 14, rgb(255, 255, 255), 1);
+    box step = 0;
+    box shut = KIT_KEY == 27;
+    when kit_button(20, KIT_H / 2 - 24, 48, 48, "<") || KIT_KEY == 37 { step = -1; }
+    when kit_button(KIT_W - 68, KIT_H / 2 - 24, 48, 48, ">") || KIT_KEY == 39 { step = 1; }
+    when kit_button(KIT_W - 68, 18, 48, 36, "X") { shut = 1; }
+    when KIT_CLICK { shut = 1; KIT_CLICK = 0; KIT_AGAIN = 1; }
+    when shut { show_picture(-1); }
+    orwhen step != 0 { show_picture((opened + step + n) % n); KIT_AGAIN = 1; }
+}
+
+act main() {
+    kit_open("Clouder Gallery", 1040, 680);
+    name_box = ui_input(KIT_WIN, "", 0, 0, 100, 22);
+    ui_border(name_box, 0);
+    ui_show(name_box, 0);
+    load_folder("images");
+    box painted = "";               // theme of the input box
+
+    during kit_next() {
+        when painted != TH.name {
+            painted = TH.name;
+            ui_color(name_box, TH.text, TH.hover);
+        }
+        kit_begin();
+        ui_show(name_box, page == 1);
+        KIT_LOCK = opened >= 0;
+
+        seal x = 240;
+        seal w = KIT_W - x - 28;
+        when page == 0 { gallery_page(x, 108, w); }
+        orwhen page == 1 { widgets_page(x, 108, w); }
+        otherwise { about_page(x, 108, w); }
+
+        // side bar
+        gfx_rect(KIT, 0, 0, 212, KIT_H, 0, TH.side);
+        gfx_gradient(KIT, 24, 26, 40, 40, 12, TH.accent, TH.accent2, 1);
+        gfx_text(KIT, 24, 26, 40, 40, "C", 20, rgb(255, 255, 255), 1, 1);
+        gfx_text(KIT, 76, 26, 120, 40, "Clouder", 18, TH.text, 0, 1);
+        page = kit_nav(14, 100, 184, ["Галерея", "Елементи", "Про програму"], page);
+
+        kit_muted(24, KIT_H - 52, 110, "Темна тема");
+        seal dark = TH.name == "dark";
+        seal want = kit_toggle(142, KIT_H - 54, dark);
+        when want != dark {
+            when want { kit_theme("dark"); } otherwise { kit_theme("light"); }
+        }
+
+        when opened >= 0 { popup(); }
+        kit_end();
+    }
+}

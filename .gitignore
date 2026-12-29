@@ -1,0 +1,11 @@
+*.obj
+*.exe
+clouder
+users.json
+token.txt
+
+clouder
+clouderc
+*.a
+*.o
+*.exe

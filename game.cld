@@ -1,0 +1,600 @@
+// game.cld - 2D game library for Clouder.  use "game.cld"   (window functions: Windows only)
+//
+//     g_open("Game", 800, 600);
+//     during g_next() {
+//         when g_key(KEY_ESC) { g_quit(); }
+//         g_clear(BLACK());
+//         g_circle(g_mouse_x(), g_mouse_y(), 20, RED());
+//     }
+//
+// Numbers are whole: positions in pixels, angles in degrees, sin/cos scaled by 1000.
+use "stdlib.cld"
+
+box G_WIN = 0;
+box G_CV = 0;
+box G_W = 800;
+box G_H = 600;
+box G_RUN = 0;
+box G_FRAME_MS = 16;
+box G_LAST = 0;
+box G_START = 0;
+box G_DT = 16;
+box G_FRAMES = 0;
+box G_FPS = 0;
+box G_FPS_N = 0;
+box G_FPS_AT = 0;
+box G_MX = 0;
+box G_MY = 0;
+box G_MDOWN = [0, 0, 0];
+box G_MPRESS = [0, 0, 0];
+box G_MRELEASE = [0, 0, 0];
+box G_WHEEL = 0;
+box G_KEYS = array(256, 0);
+box G_OLD = array(256, 0);
+box G_CAM_X = 0;
+box G_CAM_Y = 0;
+box G_SHAKE = 0;
+box G_SX = 0;
+box G_SY = 0;
+
+seal KEY_BACK = 8;
+seal KEY_TAB = 9;
+seal KEY_ENTER = 13;
+seal KEY_SHIFT = 16;
+seal KEY_CTRL = 17;
+seal KEY_ESC = 27;
+seal KEY_SPACE = 32;
+seal KEY_LEFT = 37;
+seal KEY_UP = 38;
+seal KEY_RIGHT = 39;
+seal KEY_DOWN = 40;
+seal KEY_A = 65;
+seal KEY_D = 68;
+seal KEY_S = 83;
+seal KEY_W = 87;
+
+// ================= window and game loop
+act g_open(title, w, h) {
+    G_WIN = ui_window(title, w, h);
+    G_CV = ui_canvas(G_WIN, 0, 0, w, h);
+    ui_anchor(G_CV, "lrtb");
+    ui_mouse_moves(G_CV, 1);
+    ui_focus(G_CV);
+    G_W = w;
+    G_H = h;
+    G_RUN = 1;
+    G_START = time();
+    G_LAST = G_START;
+    G_FPS_AT = G_START;
+    give G_WIN;
+}
+act g_set_fps(n) { G_FRAME_MS = 1000 / max(1, n); }
+act g_quit() { G_RUN = 0; }
+act g_event(e) {
+    seal k = e.kind;
+    when k == "close" && e.win == G_WIN { G_RUN = 0; }
+    orwhen k == "resize" && e.win == G_WIN { G_W = e.x; G_H = e.y; }
+    orwhen e.id == G_CV {
+        when k == "mousemove" { G_MX = e.x; G_MY = e.y; }
+        orwhen k == "wheel" { G_WHEEL += e.key; }
+        orwhen (k == "mousedown" || k == "dblclick") && e.key >= 1 && e.key <= 2 {
+            G_MX = e.x; G_MY = e.y;
+            G_MDOWN[e.key] = 1;
+            G_MPRESS[e.key] = 1;
+        } orwhen k == "mouseup" && e.key >= 1 && e.key <= 2 {
+            G_MX = e.x; G_MY = e.y;
+            G_MDOWN[e.key] = 0;
+            G_MRELEASE[e.key] = 1;
+        }
+    }
+}
+// shows the frame, waits for the next one, reads input; 0 when the game ends
+act g_next() {
+    each b : 0 ~> 3 { G_MPRESS[b] = 0; G_MRELEASE[b] = 0; }
+    G_WHEEL = 0;
+    during G_RUN {
+        seal left = G_FRAME_MS - (time() - G_LAST);
+        seal e = ui_wait(max(0, left));
+        when type(e) == "map" { g_event(e); }
+        when time() - G_LAST >= G_FRAME_MS { stop; }
+    }
+    each n : 0 ~> 200 {                  // handle whatever is still queued
+        when !G_RUN { stop; }
+        seal e = ui_wait(0);
+        when type(e) != "map" { stop; }
+        g_event(e);
+    }
+    when !G_RUN { ui_close(G_WIN); give 0; }
+    seal t = time();
+    G_DT = t - G_LAST;
+    G_LAST = t;
+    G_FRAMES += 1;
+    G_FPS_N += 1;
+    when t - G_FPS_AT >= 1000 {
+        G_FPS = G_FPS_N * 1000 / (t - G_FPS_AT);
+        G_FPS_N = 0;
+        G_FPS_AT = t;
+    }
+    seal focused = ui_active(G_WIN);
+    each i : 1 ~> 256 {
+        G_OLD[i] = G_KEYS[i];
+        G_KEYS[i] = focused && ui_key_down(i);
+    }
+    g_shake_update();
+    give 1;
+}
+act g_width() { give G_W; }
+act g_height() { give G_H; }
+act g_dt() { give G_DT; }
+act g_fps() { give G_FPS; }
+act g_frame() { give G_FRAMES; }
+act g_elapsed() { give time() - G_START; }
+
+// ================= keyboard and mouse
+act g_key(k) { give G_KEYS[k]; }
+act g_key_pressed(k) { give G_KEYS[k] && !G_OLD[k]; }
+act g_key_released(k) { give !G_KEYS[k] && G_OLD[k]; }
+act g_any_key() {
+    each i : 8 ~> 256 { when G_KEYS[i] { give i; } }
+    give 0;
+}
+act g_axis_x() { give (g_key(KEY_RIGHT) || g_key(KEY_D)) - (g_key(KEY_LEFT) || g_key(KEY_A)); }
+act g_axis_y() { give (g_key(KEY_DOWN) || g_key(KEY_S)) - (g_key(KEY_UP) || g_key(KEY_W)); }
+act g_mouse_x() { give G_MX; }
+act g_mouse_y() { give G_MY; }
+act g_mouse_down(b) { give G_MDOWN[b]; }
+act g_mouse_pressed(b) { give G_MPRESS[b]; }
+act g_mouse_released(b) { give G_MRELEASE[b]; }
+act g_wheel() { give G_WHEEL; }
+act g_mouse_world_x() { give G_MX + G_CAM_X; }
+act g_mouse_world_y() { give G_MY + G_CAM_Y; }
+act g_mouse_in(x, y, w, h) { give g_point_in_rect(G_MX, G_MY, x, y, w, h); }
+act g_hand_cursor(on) { ui_cursor(G_CV, on); }
+
+// ================= colors
+act BLACK() { give rgb(0, 0, 0); }
+act WHITE() { give rgb(255, 255, 255); }
+act GRAY() { give rgb(128, 128, 128); }
+act RED() { give rgb(230, 57, 70); }
+act GREEN() { give rgb(46, 204, 113); }
+act BLUE() { give rgb(52, 120, 246); }
+act YELLOW() { give rgb(255, 209, 59); }
+act ORANGE() { give rgb(255, 140, 40); }
+act PURPLE() { give rgb(155, 89, 182); }
+act g_random_color() { give rgb(random(256), random(256), random(256)); }
+act g_gray(v) { seal c = clamp(v, 0, 255); give rgb(c, c, c); }
+// h 0..359, s and v 0..100
+act g_hsv(h, s, v) {
+    seal hh = g_angle_wrap(h);
+    seal c = v * s * 255 / 10000;
+    seal x = c * (60 - abs(hh % 120 - 60)) / 60;
+    seal m = v * 255 / 100 - c;
+    box p = [c, x, 0];
+    when hh >= 300 { p = [c, 0, x]; }
+    orwhen hh >= 240 { p = [x, 0, c]; }
+    orwhen hh >= 180 { p = [0, x, c]; }
+    orwhen hh >= 120 { p = [0, c, x]; }
+    orwhen hh >= 60 { p = [x, c, 0]; }
+    give rgb(p[0] + m, p[1] + m, p[2] + m);
+}
+
+// ================= drawing (screen coordinates)
+act g_clear(c) { draw_clear(G_CV, c); }
+act g_rect(x, y, w, h, c) { gfx_rect(G_CV, x, y, w, h, 0, c); }
+act g_round_rect(x, y, w, h, r, c) { gfx_rect(G_CV, x, y, w, h, r, c); }
+act g_rect_alpha(x, y, w, h, c, a) { gfx_rect(G_CV, x, y, w, h, 0, c, a); }
+act g_frame_rect(x, y, w, h, c, t) { gfx_border(G_CV, x, y, w, h, 0, c, t); }
+act g_circle(x, y, r, c) { gfx_circle(G_CV, x, y, r, c); }
+act g_circle_alpha(x, y, r, c, a) { gfx_circle(G_CV, x, y, r, c, a); }
+act g_ring(x, y, r, c, t) { gfx_border(G_CV, x - r, y - r, r * 2, r * 2, r, c, t); }
+act g_line(x1, y1, x2, y2, c, t) { gfx_line(G_CV, x1, y1, x2, y2, c, t); }
+act g_triangle(x1, y1, x2, y2, x3, y3, c) {
+    g_line(x1, y1, x2, y2, c, 2);
+    g_line(x2, y2, x3, y3, c, 2);
+    g_line(x3, y3, x1, y1, c, 2);
+}
+act g_polygon(cx, cy, r, sides, angle, c) {
+    each i : 0 ~> sides {
+        seal a = angle + i * 360 / sides;
+        seal b = angle + (i + 1) * 360 / sides;
+        g_line(cx + g_dir_x(a, r), cy + g_dir_y(a, r), cx + g_dir_x(b, r), cy + g_dir_y(b, r), c, 2);
+    }
+}
+act g_gradient(x, y, w, h, c1, c2) { gfx_gradient(G_CV, x, y, w, h, 0, c1, c2, 1); }
+act g_shadow(x, y, w, h) { gfx_shadow(G_CV, x, y, w, h, 8, 12, 90); }
+act g_grid(cell, c) {
+    each i : 0 ~> G_W / cell + 1 { g_line(i * cell, 0, i * cell, G_H, c, 1); }
+    each j : 0 ~> G_H / cell + 1 { g_line(0, j * cell, G_W, j * cell, c, 1); }
+}
+act g_text(x, y, text, size, c) { gfx_text(G_CV, x, y, G_W, size * 2, str(text), size, c); }
+act g_text_center(y, text, size, c) { gfx_text(G_CV, 0, y, G_W, size * 2, str(text), size, c, 1, 1); }
+act g_text_width(text, size) { give gfx_text_width(G_CV, str(text), size); }
+act g_bar(x, y, w, h, value, most, c) {
+    g_rect(x, y, w, h, rgb(50, 50, 60));
+    when most > 0 && value > 0 { g_rect(x, y, w * min(value, most) / most, h, c); }
+}
+act g_show_fps() { g_text(8, 4, "FPS: " + str(G_FPS), 12, GRAY()); }
+act g_button(x, y, w, h, label) {
+    seal hot = g_mouse_in(x, y, w, h);
+    box c = rgb(70, 70, 100);
+    when hot { c = rgb(100, 100, 150); }
+    g_round_rect(x, y, w, h, 10, c);
+    gfx_text(G_CV, x, y, w, h, label, 14, WHITE(), 1, 1);
+    give hot && G_MRELEASE[1];
+}
+
+// ================= images and animation
+act g_load(path) {
+    seal id = img_load(path);
+    when !id { error("cannot load image: " + path); }
+    give id;
+}
+act g_unload(id) { img_free(id); }
+act g_image_width(id) { give img_size(id)[0]; }
+act g_image_height(id) { give img_size(id)[1]; }
+act g_image(id, x, y, w, h) { gfx_image(G_CV, id, x, y, w, h); }
+act g_image_alpha(id, x, y, w, h, a) { gfx_image(G_CV, id, x, y, w, h, 0, a); }
+act g_image_center(id, x, y, w, h) { g_image(id, x - w / 2, y - h / 2, w, h); }
+act g_tile_background(id, w, h, offset_x) {
+    seal shift = g_mod(offset_x, w);
+    each i : 0 ~> G_W / w + 2 {
+        each j : 0 ~> G_H / h + 1 { g_image(id, i * w - shift, j * h, w, h); }
+    }
+}
+// animation from a list of image ids, ms per frame
+act g_anim(frames, ms) { give map("frames", frames, "ms", max(1, ms), "start", time()); }
+act g_anim_index(an) { give (time() - an.start) / an.ms % len(an.frames); }
+act g_anim_draw(an, x, y, w, h) { g_image(an.frames[g_anim_index(an)], x, y, w, h); }
+act g_anim_restart(an) { an.start = time(); }
+act g_anim_done(an) { give time() - an.start >= an.ms * len(an.frames); }
+
+// ================= sound
+act g_sound(path) { give ui_play(path); }
+act g_beep() { ui_beep(); }
+
+// ================= math
+act g_mod(a, n) { give (a % n + n) % n; }
+act g_wrap(v, lo, hi) { give lo + g_mod(v - lo, hi - lo); }
+act g_lerp(a, b, percent) { give a + (b - a) * percent / 100; }
+act g_remap(v, a, b, c, d) { when a == b { give c; } give c + (v - a) * (d - c) / (b - a); }
+act g_approach(v, goal, step) {
+    when v < goal { give min(v + step, goal); }
+    give max(v - step, goal);
+}
+act g_chance(percent) { give random(100) < percent; }
+act g_random_sign() { give random(2) * 2 - 1; }
+act g_dice(sides) { give random(sides) + 1; }
+// picks an index according to weights
+act g_weighted(weights) {
+    box r = random(sum(weights));
+    each i : 0 ~> len(weights) {
+        r -= weights[i];
+        when r < 0 { give i; }
+    }
+    give len(weights) - 1;
+}
+act g_angle_wrap(a) { give g_mod(a, 360); }
+// sine * 1000 (Bhaskara approximation)
+act g_sin(deg) {
+    box d = g_angle_wrap(deg);
+    box s = 1;
+    when d > 180 { d -= 180; s = -1; }
+    seal p = d * (180 - d);
+    give s * (4000 * p / (40500 - p));
+}
+act g_cos(deg) { give g_sin(deg + 90); }
+act g_dir_x(deg, length) { give g_cos(deg) * length / 1000; }
+act g_dir_y(deg, length) { give g_sin(deg) * length / 1000; }
+// angle 0..359 from point 1 to point 2 (0 right, 90 down)
+act g_angle(x1, y1, x2, y2) {
+    seal dx = x2 - x1;
+    seal dy = y2 - y1;
+    seal ax = abs(dx);
+    seal ay = abs(dy);
+    when ax == 0 && ay == 0 { give 0; }
+    seal z = min(ax, ay) * 1000 / max(ax, ay);
+    box a = (45 * z + z * (1000 - z) * 1564 / 100000 + 500) / 1000;
+    when ay > ax { a = 90 - a; }
+    when dx < 0 { a = 180 - a; }
+    when dy < 0 { a = 360 - a; }
+    give a % 360;
+}
+// turns angle a toward goal by at most step degrees
+act g_turn(a, goal, step) {
+    seal d = g_mod(goal - a + 180, 360) - 180;
+    give g_angle_wrap(a + clamp(d, -step, step));
+}
+act g_dist_sq(x1, y1, x2, y2) { give (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1); }
+act g_dist(x1, y1, x2, y2) { give sqrt(g_dist_sq(x1, y1, x2, y2)); }
+act g_manhattan(x1, y1, x2, y2) { give abs(x2 - x1) + abs(y2 - y1); }
+
+// ================= vectors [x, y]
+act g_vec(x, y) { give [x, y]; }
+act g_vec_add(a, b) { give [a[0] + b[0], a[1] + b[1]]; }
+act g_vec_sub(a, b) { give [a[0] - b[0], a[1] - b[1]]; }
+act g_vec_scale(a, k) { give [a[0] * k, a[1] * k]; }
+act g_vec_dot(a, b) { give a[0] * b[0] + a[1] * b[1]; }
+act g_vec_len(a) { give sqrt(g_vec_dot(a, a)); }
+act g_vec_resize(a, length) {
+    seal n = g_vec_len(a);
+    when n == 0 { give [0, 0]; }
+    give [a[0] * length / n, a[1] * length / n];
+}
+
+// ================= collisions
+act g_point_in_rect(px, py, x, y, w, h) { give px >= x && py >= y && px < x + w && py < y + h; }
+act g_point_in_circle(px, py, cx, cy, r) { give g_dist_sq(px, py, cx, cy) <= r * r; }
+act g_rects_hit(x1, y1, w1, h1, x2, y2, w2, h2) {
+    give x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1;
+}
+act g_circles_hit(x1, y1, r1, x2, y2, r2) { give g_dist_sq(x1, y1, x2, y2) <= (r1 + r2) * (r1 + r2); }
+act g_circle_rect_hit(cx, cy, r, x, y, w, h) {
+    give g_point_in_circle(clamp(cx, x, x + w), clamp(cy, y, y + h), cx, cy, r);
+}
+act g_lines_hit(x1, y1, x2, y2, x3, y3, x4, y4) {
+    seal d = (x2 - x1) * (y4 - y3) - (y2 - y1) * (x4 - x3);
+    when d == 0 { give 0; }
+    box t = (x3 - x1) * (y4 - y3) - (y3 - y1) * (x4 - x3);
+    box u = (x3 - x1) * (y2 - y1) - (y3 - y1) * (x2 - x1);
+    box q = d;
+    when q < 0 { q = -q; t = -t; u = -u; }
+    give t >= 0 && t <= q && u >= 0 && u <= q;
+}
+
+// ================= entities (maps: x, y, w, h, vx, vy, alive)
+act g_entity(x, y, w, h) { give map("x", x, "y", y, "w", w, "h", h, "vx", 0, "vy", 0, "alive", 1, "ground", 0); }
+act g_set_velocity(e, vx, vy) { e.vx = vx; e.vy = vy; }
+act g_move(e) { e.x += e.vx; e.y += e.vy; }
+act g_gravity(e, g, max_fall) { e.vy = min(e.vy + g, max_fall); }
+act g_friction(e, f) { e.vx = g_approach(e.vx, 0, f); e.vy = g_approach(e.vy, 0, f); }
+act g_jump(e, power) {
+    when !e.ground { give 0; }
+    e.vy = -power;
+    e.ground = 0;
+    give 1;
+}
+act g_keep_inside(e, w, h) {
+    e.x = clamp(e.x, 0, w - e.w);
+    e.y = clamp(e.y, 0, h - e.h);
+}
+act g_bounce_inside(e, w, h) {
+    when e.x < 0 || e.x + e.w > w { e.vx = -e.vx; }
+    when e.y < 0 || e.y + e.h > h { e.vy = -e.vy; }
+    g_keep_inside(e, w, h);
+}
+act g_wrap_around(e, w, h) {
+    e.x = g_wrap(e.x, -e.w, w);
+    e.y = g_wrap(e.y, -e.h, h);
+}
+act g_offscreen(e) { give !g_rects_hit(e.x, e.y, e.w, e.h, G_CAM_X, G_CAM_Y, G_W, G_H); }
+act g_hit(a, b) { give g_rects_hit(a.x, a.y, a.w, a.h, b.x, b.y, b.w, b.h); }
+act g_first_hit(e, list) {
+    each i : 0 ~> len(list) { when list[i].alive && g_hit(e, list[i]) { give i; } }
+    give -1;
+}
+// moves e and stops it against solid entities (platforms, walls)
+act g_move_solid(e, walls) {
+    e.ground = 0;
+    e.x += e.vx;
+    each i : 0 ~> len(walls) {
+        seal s = walls[i];
+        when g_hit(e, s) {
+            when e.vx > 0 { e.x = s.x - e.w; } orwhen e.vx < 0 { e.x = s.x + s.w; }
+            e.vx = 0;
+        }
+    }
+    e.y += e.vy;
+    each i : 0 ~> len(walls) {
+        seal s = walls[i];
+        when g_hit(e, s) {
+            when e.vy > 0 { e.y = s.y - e.h; e.ground = 1; } orwhen e.vy < 0 { e.y = s.y + s.h; }
+            e.vy = 0;
+        }
+    }
+}
+act g_follow(e, x, y, speed) {
+    seal cx = e.x + e.w / 2;
+    seal cy = e.y + e.h / 2;
+    when g_dist(cx, cy, x, y) <= speed { e.x = x - e.w / 2; e.y = y - e.h / 2; give 1; }
+    seal v = g_vec_resize([x - cx, y - cy], speed);
+    e.x += v[0];
+    e.y += v[1];
+    give 0;
+}
+act g_nearest(x, y, list) {
+    box best = -1;
+    box found = -1;
+    each i : 0 ~> len(list) {
+        when !list[i].alive { skip; }
+        seal d = g_dist_sq(x, y, list[i].x, list[i].y);
+        when best < 0 || d < best { best = d; found = i; }
+    }
+    give found;
+}
+act g_remove_dead(list) {
+    box i = len(list) - 1;
+    during i >= 0 {
+        when !list[i].alive { remove(list, i); }
+        i -= 1;
+    }
+    give list;
+}
+act g_draw_entity(e, c) { g_rect(g_screen_x(e.x), g_screen_y(e.y), e.w, e.h, c); }
+
+// ================= camera
+act g_camera(x, y) { G_CAM_X = x; G_CAM_Y = y; }
+act g_camera_follow(e, percent) {
+    G_CAM_X = g_lerp(G_CAM_X, e.x + e.w / 2 - G_W / 2, percent);
+    G_CAM_Y = g_lerp(G_CAM_Y, e.y + e.h / 2 - G_H / 2, percent);
+}
+act g_camera_limit(world_w, world_h) {
+    G_CAM_X = clamp(G_CAM_X, 0, max(0, world_w - G_W));
+    G_CAM_Y = clamp(G_CAM_Y, 0, max(0, world_h - G_H));
+}
+act g_shake(power) { G_SHAKE = power; }
+act g_shake_update() {
+    G_SX = 0;
+    G_SY = 0;
+    when G_SHAKE > 0 {
+        G_SX = rand_range(-G_SHAKE, G_SHAKE);
+        G_SY = rand_range(-G_SHAKE, G_SHAKE);
+        G_SHAKE -= 1;
+    }
+}
+act g_screen_x(x) { give x - G_CAM_X + G_SX; }
+act g_screen_y(y) { give y - G_CAM_Y + G_SY; }
+
+// ================= particles (a list of maps)
+act g_emit(list, x, y, count, speed, life, c) {
+    each i : 0 ~> count {
+        seal a = random(360);
+        seal v = rand_range(1, max(1, speed));
+        push(list, map("x", x, "y", y, "vx", g_dir_x(a, v), "vy", g_dir_y(a, v), "life", life, "max", max(1, life), "c", c));
+    }
+}
+act g_particles_update(list, gravity) {
+    box i = len(list) - 1;
+    during i >= 0 {
+        seal p = list[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.vy += gravity;
+        p.life -= 1;
+        when p.life <= 0 { remove(list, i); }
+        i -= 1;
+    }
+}
+act g_particles_draw(list, size) {
+    each i : 0 ~> len(list) {
+        seal p = list[i];
+        g_circle_alpha(g_screen_x(p.x), g_screen_y(p.y), size, p.c, 255 * p.life / p.max);
+    }
+}
+act g_stars(count) {
+    box r = [];
+    each i : 0 ~> count { push(r, [random(G_W), random(G_H), rand_range(1, 3)]); }
+    give r;
+}
+act g_stars_draw(stars, speed) {
+    each i : 0 ~> len(stars) {
+        seal s = stars[i];
+        s[1] = g_mod(s[1] + speed * s[2], G_H);
+        g_circle(s[0], s[1], s[2], g_gray(s[2] * 80));
+    }
+}
+
+// ================= tile grids (map: w, h, cells)
+act g_tilemap(w, h, fill) { give map("w", w, "h", h, "cells", array(w * h, fill)); }
+act g_tile_in(t, x, y) { give x >= 0 && y >= 0 && x < t.w && y < t.h; }
+act g_tile(t, x, y) { when !g_tile_in(t, x, y) { give -1; } give t.cells[y * t.w + x]; }
+act g_tile_set(t, x, y, v) { when g_tile_in(t, x, y) { t.cells[y * t.w + x] = v; } }
+act g_tile_fill(t, x, y, w, h, v) {
+    each j : y ~> y + h { each i : x ~> x + w { g_tile_set(t, i, j, v); } }
+}
+act g_tile_count(t, v) { give count(t.cells, v); }
+// builds a map from text rows: '#' wall = 1, '.' or space = 0, digits = value
+act g_tile_load(rows) {
+    box w = 0;
+    each j : 0 ~> len(rows) { w = max(w, len(rows[j])); }
+    seal t = g_tilemap(w, len(rows), 0);
+    each j : 0 ~> len(rows) {
+        seal row = rows[j];
+        each i : 0 ~> len(row) {
+            when row[i] == 35 { g_tile_set(t, i, j, 1); }
+            orwhen is_digit(row[i]) { g_tile_set(t, i, j, row[i] - 48); }
+        }
+    }
+    give t;
+}
+act g_tile_random_free(t) {
+    box free = [];
+    each i : 0 ~> len(t.cells) { when t.cells[i] == 0 { push(free, i); } }
+    when len(free) == 0 { give []; }
+    seal i = choice(free);
+    give [i % t.w, i / t.w];
+}
+act g_tile_neighbors(t, x, y, v) {
+    box n = 0;
+    each dy : -1 ~> 2 {
+        each dx : -1 ~> 2 {
+            when (dx != 0 || dy != 0) && g_tile(t, x + dx, y + dy) == v { n += 1; }
+        }
+    }
+    give n;
+}
+// colors[v] is the color of value v; value 0 is not drawn
+act g_tile_draw(t, size, colors) {
+    each j : 0 ~> t.h {
+        each i : 0 ~> t.w {
+            seal v = g_tile(t, i, j);
+            when v > 0 && v < len(colors) { g_rect(g_screen_x(i * size), g_screen_y(j * size), size, size, colors[v]); }
+        }
+    }
+}
+// cells with value 0 are free; returns a list of [x, y] after the start, [] if none
+act g_find_path(t, sx, sy, tx, ty) {
+    when g_tile(t, sx, sy) != 0 || g_tile(t, tx, ty) != 0 { give []; }
+    seal from = array(t.w * t.h, -1);
+    seal start = sy * t.w + sx;
+    seal goal = ty * t.w + tx;
+    seal steps = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    box queue = [start];
+    from[start] = start;
+    box head = 0;
+    during head < len(queue) && from[goal] < 0 {
+        seal cur = queue[head];
+        head += 1;
+        each d : 0 ~> 4 {
+            seal x = cur % t.w + steps[d][0];
+            seal y = cur / t.w + steps[d][1];
+            when g_tile(t, x, y) == 0 && from[y * t.w + x] < 0 {
+                from[y * t.w + x] = cur;
+                push(queue, y * t.w + x);
+            }
+        }
+    }
+    box path = [];
+    when from[goal] < 0 { give path; }
+    box at = goal;
+    during at != start {
+        push(path, [at % t.w, at / t.w]);
+        at = from[at];
+    }
+    give reverse(path);
+}
+
+// ================= timers and easing
+act g_timer(ms) { give map("ms", max(1, ms), "start", time()); }
+act g_timer_done(t) { give time() - t.start >= t.ms; }
+act g_timer_reset(t) { t.start = time(); }
+act g_timer_left(t) { give max(0, t.ms - (time() - t.start)); }
+act g_timer_percent(t) { give min(100, (time() - t.start) * 100 / t.ms); }
+// true once every period
+act g_every(t) { when !g_timer_done(t) { give 0; } g_timer_reset(t); give 1; }
+act g_ease_in(p) { give p * p / 100; }
+act g_ease_out(p) { give 100 - (100 - p) * (100 - p) / 100; }
+act g_ease_in_out(p) { when p < 50 { give p * p / 50; } give 100 - (100 - p) * (100 - p) / 50; }
+act g_pingpong(v, length) { give length - abs(g_mod(v, length * 2) - length); }
+
+// ================= inventory and saves
+act g_inv_add(inv, item, n) {
+    when !has(inv, item) { inv[item] = 0; }
+    inv[item] += n;
+}
+act g_inv_count(inv, item) { when has(inv, item) { give inv[item]; } give 0; }
+act g_inv_take(inv, item, n) {
+    when g_inv_count(inv, item) < n { give 0; }
+    inv[item] -= n;
+    when inv[item] == 0 { remove(inv, item); }
+    give 1;
+}
+act g_save(path, data) { give write_file(path, json_encode(data)); }
+act g_load_save(path, fallback) {
+    when !exists(path) { give fallback; }
+    give json_decode(read_file(path));
+}
+act g_high_score(path, score) {
+    box best = g_load_save(path, 0);
+    when score > best { best = score; g_save(path, best); }
+    give best;
+}

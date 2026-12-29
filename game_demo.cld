@@ -1,0 +1,45 @@
+// game_demo.cld - collect the coins, dodge the enemy.   clouderc game_demo.cld -o game_demo.exe
+use "game.cld"
+
+act new_coin() { give g_entity(rand_range(20, 760), rand_range(60, 560), 20, 20); }
+
+act main() {
+    g_open("Coins", 800, 600);
+    seal player = g_entity(390, 290, 24, 24);
+    box enemy = g_entity(0, 0, 28, 28);
+    box coin = new_coin();
+    box sparks = [];
+    box score = 0;
+    box over = 0;
+    seal faster = g_timer(5000);
+    box speed = 2;
+    during g_next() {
+        when g_key_pressed(KEY_ESC) { g_quit(); }
+        when !over {
+            g_set_velocity(player, g_axis_x() * 5, g_axis_y() * 5);
+            g_move(player);
+            g_keep_inside(player, g_width(), g_height());
+            g_follow(enemy, player.x + 12, player.y + 12, speed);
+            when g_every(faster) { speed += 1; speed = min(speed, 4); }
+            when g_hit(player, coin) {
+                score += 1;
+                g_emit(sparks, coin.x + 10, coin.y + 10, 25, 5, 30, YELLOW());
+                coin = new_coin();
+            }
+            when g_hit(player, enemy) { over = 1; g_shake(15); g_beep(); }
+        } orwhen g_key_pressed(KEY_SPACE) {
+            over = 0; score = 0; speed = 2;
+            enemy = g_entity(0, 0, 28, 28);
+            g_timer_reset(faster);
+        }
+        g_particles_update(sparks, 0);
+
+        g_clear(rgb(18, 20, 32));
+        g_draw_entity(player, GREEN());
+        g_draw_entity(enemy, RED());
+        g_circle(g_screen_x(coin.x + 10), g_screen_y(coin.y + 10), 10, YELLOW());
+        g_particles_draw(sparks, 3);
+        g_text(16, 16, "Score: " + str(score), 18, WHITE());
+        when over { g_text_center(270, "Game over - press Space", 24, WHITE()); }
+    }
+}

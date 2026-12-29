@@ -1,0 +1,2 @@
+Error (line 2): wrong number of arguments: len
+exit 1
