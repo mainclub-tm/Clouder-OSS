@@ -1,0 +1,4 @@
+act main() {
+  r(0);
+}
+act r(n) { give r(n + 1); }

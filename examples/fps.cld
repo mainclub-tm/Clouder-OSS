@@ -1,0 +1,29 @@
+// fps.cld - how many frames per second kit.cld draws.  clouder.exe fps.cld
+use "kit.cld"
+
+act main() {
+    kit_open("FPS", 900, 600);
+    box frames = 0;
+    box fps = 0;
+    box since = time();
+    during kit_next() {
+        kit_begin();
+        each i : 0 ~> 3 {
+            seal x = 30 + i * 290;
+            kit_card(x, 110, 260, 200);
+            kit_label(x + 24, 130, 200, "Card", 17, TH.text);
+            kit_button(x + 24, 230, 200, 42, "Button");
+        }
+        kit_heading(30, 30, 500, "FPS: " + str(fps));
+        kit_end();
+
+        frames += 1;
+        seal passed = time() - since;
+        when passed >= 1000 {
+            fps = frames * 1000 / passed;
+            frames = 0;
+            since = time();
+        }
+        KIT_AGAIN = 1;          // draw the next frame without waiting
+    }
+}

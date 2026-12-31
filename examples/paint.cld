@@ -1,0 +1,42 @@
+// a small paint program: canvas, mouse, menu and color dialog
+act main() {
+    seal win = ui_window("Clouder Paint", 800, 560);
+    seal pick = ui_button(win, "Колір", 10, 8, 90, 28);
+    seal wipe = ui_button(win, "Очистити", 106, 8, 90, 28);
+    seal size = ui_slider(win, 210, 8, 180, 30);
+    ui_range(size, 1, 30);
+    ui_set(size, 4);
+    seal area = ui_canvas(win, 10, 46, 780, 504);
+    ui_anchor(area, "lrtb");
+    ui_mouse_moves(area, 1);
+    seal menu = ui_menu(win, "Файл", ["Про програму", "-", "Вихід"]);
+
+    box color = rgb(30, 90, 200);
+    box down = 0;
+    box x = 0;
+    box y = 0;
+    during 1 {
+        seal e = ui_wait(-1);
+        when e.kind == "close" { stop; }
+        when e.kind == "menu" {
+            when e.key == menu[0] { ui_message("Paint", "Намальовано на Clouder"); }
+            when e.key == menu[2] { stop; }
+        } orwhen e.kind == "click" && e.id == pick {
+            seal c = ui_pick_color();
+            when c >= 0 { color = c; }
+        } orwhen e.kind == "click" && e.id == wipe {
+            draw_clear(area, rgb(255, 255, 255));
+        } orwhen e.kind == "mousedown" && e.key == 1 {
+            down = 1;
+            x = e.x;
+            y = e.y;
+        } orwhen e.kind == "mouseup" {
+            down = 0;
+        } orwhen e.kind == "mousemove" && down {
+            draw_line(area, x, y, e.x, e.y, color, ui_get(size));
+            x = e.x;
+            y = e.y;
+        }
+    }
+    ui_close(win);
+}

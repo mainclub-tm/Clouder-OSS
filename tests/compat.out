@@ -1,0 +1,10 @@
+Clouder 42 14 -2 a	b
+11 6
+42 hi! 6765
+11 [1, 9] [a, b, c] 1 map
+[1, 2, 4, 30] 1-2-4-30 98
+0 1 0 1
+2500 6 1 3.3333
+300 [item299000, 299000] 0
+Error (line 31): cannot assign to seal variable: c
+exit 1

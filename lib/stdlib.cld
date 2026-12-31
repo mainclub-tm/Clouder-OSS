@@ -1,0 +1,310 @@
+// stdlib.cld - standard library for Clouder. Use:  use "stdlib.cld"
+
+// ---------- math
+act sign(x) { when x > 0 { give 1; } when x < 0 { give -1; } give 0; }
+act clamp(x, lo, hi) { give max(lo, min(x, hi)); }
+act is_even(x) { give x % 2 == 0; }
+act is_odd(x) { give x % 2 != 0; }
+act pow(b, e) {
+    box r = 1;
+    each i : 0 ~> e { r *= b; }
+    give r;
+}
+act sqrt(n) {
+    when n < 2 { give n; }
+    box x = n;
+    box y = x / 2 + 1;
+    during y < x {
+        x = y;
+        y = (x + n / x) / 2;
+    }
+    give x;
+}
+act gcd(a, b) {
+    a = abs(a);
+    b = abs(b);
+    during b != 0 {
+        seal t = a % b;
+        a = b;
+        b = t;
+    }
+    give a;
+}
+act lcm(a, b) {
+    when a == 0 || b == 0 { give 0; }
+    give abs(a / gcd(a, b) * b);
+}
+act factorial(n) {
+    box r = 1;
+    each i : 2 ~> n + 1 { r *= i; }
+    give r;
+}
+act is_prime(n) {
+    when n < 2 { give 0; }
+    box d = 2;
+    during d * d <= n {
+        when n % d == 0 { give 0; }
+        d += 1;
+    }
+    give 1;
+}
+act rand_range(lo, hi) { give lo + random(hi - lo + 1); }
+
+// ---------- lists
+act range(a, b) {
+    box r = [];
+    each i : a ~> b { push(r, i); }
+    give r;
+}
+act slice(a, from, to) {
+    box r = [];
+    each i : max(from, 0) ~> min(to, len(a)) { push(r, a[i]); }
+    give r;
+}
+act copy(a) { give slice(a, 0, len(a)); }
+act extend(a, b) {
+    seal n = len(b);
+    each i : 0 ~> n { push(a, b[i]); }
+    give a;
+}
+act swap(a, i, j) {
+    seal t = a[i];
+    a[i] = a[j];
+    a[j] = t;
+}
+act index_of(a, v) {
+    each i : 0 ~> len(a) {
+        when a[i] == v { give i; }
+    }
+    give -1;
+}
+act contains(a, v) { give index_of(a, v) >= 0; }
+act count(a, v) {
+    box n = 0;
+    each i : 0 ~> len(a) {
+        when a[i] == v { n += 1; }
+    }
+    give n;
+}
+act sum(a) {
+    box s = 0;
+    each i : 0 ~> len(a) { s += a[i]; }
+    give s;
+}
+act average(a) {
+    when len(a) == 0 { give 0; }
+    give sum(a) / len(a);
+}
+act min_of(a) {
+    box m = a[0];
+    each i : 1 ~> len(a) {
+        when a[i] < m { m = a[i]; }
+    }
+    give m;
+}
+act max_of(a) {
+    box m = a[0];
+    each i : 1 ~> len(a) {
+        when a[i] > m { m = a[i]; }
+    }
+    give m;
+}
+act reverse(a) {
+    box i = 0;
+    box j = len(a) - 1;
+    during i < j {
+        swap(a, i, j);
+        i += 1;
+        j -= 1;
+    }
+    give a;
+}
+act shuffle(a) {
+    box i = len(a) - 1;
+    during i > 0 {
+        swap(a, i, random(i + 1));
+        i -= 1;
+    }
+    give a;
+}
+act choice(a) { give a[random(len(a))]; }
+act unique(a) {
+    box r = [];
+    each i : 0 ~> len(a) {
+        when !contains(r, a[i]) { push(r, a[i]); }
+    }
+    give r;
+}
+act quick_sort(a, lo, hi) {
+    when lo >= hi { give 0; }
+    seal p = a[lo + random(hi - lo + 1)];
+    box i = lo;
+    box j = hi;
+    during i <= j {
+        during a[i] < p { i += 1; }
+        during a[j] > p { j -= 1; }
+        when i <= j {
+            swap(a, i, j);
+            i += 1;
+            j -= 1;
+        }
+    }
+    quick_sort(a, lo, j);
+    quick_sort(a, i, hi);
+}
+act sort(a) {
+    quick_sort(a, 0, len(a) - 1);
+    give a;
+}
+act binary_search(a, v) {
+    box lo = 0;
+    box hi = len(a) - 1;
+    during lo <= hi {
+        seal mid = (lo + hi) / 2;
+        when a[mid] == v { give mid; }
+        when a[mid] < v { lo = mid + 1; } otherwise { hi = mid - 1; }
+    }
+    give -1;
+}
+
+// ---------- text
+act repeat(s, n) {
+    box r = "";
+    each i : 0 ~> n { r += s; }
+    give r;
+}
+act pad_left(v, w) {
+    seal s = str(v);
+    give repeat(" ", w - len(s)) + s;
+}
+act pad_right(v, w) {
+    seal s = str(v);
+    give s + repeat(" ", w - len(s));
+}
+act starts_with(s, p) { give substr(s, 0, len(p)) == p; }
+act ends_with(s, p) {
+    when len(p) > len(s) { give 0; }
+    give substr(s, len(s) - len(p)) == p;
+}
+act replace(s, old, new) {
+    when old == "" { give s; }
+    give join(split(s, old), new);
+}
+act count_text(s, part) { give len(split(s, part)) - 1; }
+act reverse_text(s) {
+    box r = "";
+    each i : 0 ~> len(s) { r = chr(s[i]) + r; }
+    give r;
+}
+act capitalize(s) {
+    when s == "" { give s; }
+    give upper(substr(s, 0, 1)) + substr(s, 1);
+}
+act is_digit(c) { give c >= 48 && c <= 57; }
+act is_int(s) {
+    seal t = trim(s);
+    box i = 0;
+    when starts_with(t, "-") { i = 1; }
+    when i >= len(t) { give 0; }
+    during i < len(t) {
+        when !is_digit(t[i]) { give 0; }
+        i += 1;
+    }
+    give 1;
+}
+
+// ---------- decimal numbers: 4 digits after the point, stored as int
+act dec(s) {
+    box t = trim(str(s));
+    box k = 1;
+    when starts_with(t, "-") {
+        k = -1;
+        t = substr(t, 1);
+    }
+    seal dot = find(t, ".");
+    when dot < 0 { give k * num(t) * 10000; }
+    seal frac = substr(substr(t, dot + 1) + "0000", 0, 4);
+    give k * (num(substr(t, 0, dot)) * 10000 + num(frac));
+}
+act dec_str(x) {
+    box head = "";
+    when x < 0 { head = "-"; }
+    seal a = abs(x);
+    seal frac = str(a % 10000 + 10000);
+    give head + str(a / 10000) + "." + substr(frac, 1);
+}
+act dec_mul(a, b) { give a * b / 10000; }
+act dec_div(a, b) { give a * 10000 / b; }
+
+// ---------- input
+act input_int(prompt) {
+    each i : 0 ~> 20 {
+        seal s = input(prompt);
+        when is_int(s) { give num(trim(s)); }
+        println("Please enter a whole number.");
+    }
+    error("no number entered");
+}
+act confirm(prompt) {
+    seal s = lower(trim(input(prompt + " (y/n): ")));
+    give s == "y" || s == "yes";
+}
+act menu(title, items) {
+    println();
+    println("===", title, "===");
+    each i : 0 ~> len(items) { println(str(i + 1) + ". " + items[i]); }
+    during 1 {
+        seal n = input_int("> ");
+        when n >= 1 && n <= len(items) { give n - 1; }
+        println("No such item.");
+    }
+}
+
+// ---------- files
+act read_lines(path) {
+    when !exists(path) { give []; }
+    seal text = replace(read_file(path), chr(13), "");
+    when text == "" { give []; }
+    box lines = split(text, "\n");
+    when lines[len(lines) - 1] == "" { pop(lines); }
+    give lines;
+}
+act write_lines(path, lines) {
+    box text = "";
+    each i : 0 ~> len(lines) { text += str(lines[i]) + "\n"; }
+    give write_file(path, text);
+}
+act save_map(path, m) {
+    seal names = keys(m);
+    box lines = [];
+    each i : 0 ~> len(names) { push(lines, names[i] + "=" + str(m[names[i]])); }
+    give write_lines(path, lines);
+}
+act load_map(path) {
+    box m = map();
+    seal lines = read_lines(path);
+    each i : 0 ~> len(lines) {
+        seal at = find(lines[i], "=");
+        when at > 0 { m[substr(lines[i], 0, at)] = substr(lines[i], at + 1); }
+    }
+    give m;
+}
+
+// ---------- date and time
+act two(n) {
+    when n < 10 { give "0" + str(n); }
+    give str(n);
+}
+act date_text() {
+    seal t = now();
+    give str(t[0]) + "-" + two(t[1]) + "-" + two(t[2]);
+}
+act time_text() {
+    seal t = now();
+    give two(t[3]) + ":" + two(t[4]) + ":" + two(t[5]);
+}
+
+// ---------- checks
+act assert(ok, message) {
+    when !ok { error("assert failed: " + message); }
+}

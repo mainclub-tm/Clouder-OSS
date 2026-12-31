@@ -1,0 +1,105 @@
+// login window that never freezes.  First run:  node server/server.js
+//     clouder.exe auth_app.cld
+use "kit.cld"
+use "api.cld"
+
+box login_box = 0;
+box pass_box = 0;
+box job = 0;            // running request, 0 = none
+box action = "";
+box user = "";          // "" = not logged in
+box score = 0;
+box message = "";
+
+act send(kind, method, path, data) {
+    when job { give 0; }            // one request at a time
+    action = kind;
+    message = "Зачекайте...";
+    job = api_start(method, path, data);
+}
+
+act enter(kind) {
+    seal data = map("login", trim(ui_get(login_box)), "password", ui_get(pass_box));
+    send("enter", "POST", "/api/" + kind, data);
+}
+
+act finish(res) {
+    message = res.error;
+    when res.status == 401 && action != "enter" {
+        api_forget_token();
+        user = "";
+        give 0;
+    }
+    when !res.ok { give 0; }
+    when action == "enter" || action == "me" {
+        api_keep_token(res);
+        user = res.data.login;
+        ui_set(pass_box, "");
+        send("load", "GET", "/api/data", 0);
+    } orwhen action == "load" {
+        seal saved = res.data.data;
+        score = 0;
+        when type(saved) == "map" && has(saved, "score") { score = saved.score; }
+    } orwhen action == "save" {
+        message = "Збережено на сервері";
+    } orwhen action == "logout" {
+        api_forget_token();
+        user = "";
+    }
+}
+
+act login_page() {
+    kit_card(200, 80, 400, 360);
+    kit_heading(232, 100, 336, "Вхід в акаунт");
+    kit_muted(232, 150, 336, "Логін");
+    gfx_rect(KIT, 232, 176, 336, 40, 10, TH.hover);
+    ui_move(login_box, 244, 186, 312, 22);
+    kit_muted(232, 228, 336, "Пароль (від 8 символів)");
+    gfx_rect(KIT, 232, 254, 336, 40, 10, TH.hover);
+    ui_move(pass_box, 244, 264, 312, 22);
+    when kit_button(232, 318, 160, 42, "Увійти") { enter("login"); }
+    when kit_ghost_button(408, 318, 160, 42, "Реєстрація") { enter("register"); }
+    kit_muted(232, 380, 336, message);
+}
+
+act home_page() {
+    kit_card(200, 80, 400, 360);
+    kit_heading(232, 100, 336, "Привіт, " + user + "!");
+    kit_label(232, 170, 336, "Рахунок: " + str(score), 20, TH.text);
+    when kit_button(232, 220, 160, 42, "+1") { score += 1; }
+    when kit_ghost_button(408, 220, 160, 42, "Зберегти") {
+        send("save", "PUT", "/api/data", map("score", score));
+    }
+    when kit_ghost_button(232, 318, 336, 42, "Вийти") { send("logout", "POST", "/api/logout", 0); }
+    kit_muted(232, 380, 336, message);
+}
+
+act main() {
+    kit_open("Акаунт", 800, 520);
+    login_box = ui_input(KIT_WIN, "", 244, 186, 312, 22);
+    pass_box = ui_password(KIT_WIN, "", 244, 264, 312, 22);
+    ui_border(login_box, 0);
+    ui_border(pass_box, 0);
+    ui_color(login_box, TH.text, TH.hover);
+    ui_color(pass_box, TH.text, TH.hover);
+    when api_load_token() { send("me", "GET", "/api/me", 0); }
+
+    during kit_next() {
+        when job {
+            seal raw = http_poll(job);
+            when type(raw) == "map" {
+                job = 0;
+                finish(api_result(raw));
+            }
+        }
+        when KIT_EVENT.kind == "enter" && user == "" { enter("login"); }
+        KIT_EVENT = map("kind", "");
+
+        kit_begin();
+        ui_show(login_box, user == "");
+        ui_show(pass_box, user == "");
+        when user == "" { login_page(); }
+        otherwise { home_page(); }
+        kit_end();
+    }
+}

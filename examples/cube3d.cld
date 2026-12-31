@@ -1,0 +1,26 @@
+use "d3.cld";
+
+act main() {
+    g_open("3D cube", 800, 600);
+    D3_CULL = 1;
+    seal v = [[-100, -100, -100], [100, -100, -100], [100, 100, -100], [-100, 100, -100],
+              [-100, -100, 100], [100, -100, 100], [100, 100, 100], [-100, 100, 100]];
+    seal faces = [[0, 1, 2, 3], [5, 4, 7, 6], [4, 0, 3, 7],
+                  [1, 5, 6, 2], [3, 2, 6, 7], [4, 5, 1, 0]];
+    seal colors = [RED(), GREEN(), BLUE(), YELLOW(), ORANGE(), PURPLE()];
+    box angle = 0;
+    during g_next() {
+        g_clear(BLACK());
+        box p = [];
+        each i : 0 ~> len(v) {
+            push(p, d3_move(d3_rotate(v[i], angle, angle * 2, 0), 0, 0, 500));
+        }
+        each i : 0 ~> len(faces) {
+            seal f = faces[i];
+            d3_triangle(p[f[0]], p[f[1]], p[f[2]], colors[i]);
+            d3_triangle(p[f[0]], p[f[2]], p[f[3]], colors[i]);
+        }
+        d3_flush();
+        angle = (angle + 1) % 360;
+    }
+}

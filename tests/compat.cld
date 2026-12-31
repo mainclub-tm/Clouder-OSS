@@ -1,0 +1,32 @@
+use "stdlib.cld"
+box total = 0;
+seal NAME = "Clouder";
+box list = [3, 1, 2];
+act add(a as int, b as int) gives int { give a + b; }
+act touch() { total += 1; give total; }
+act noret() { add(20, 22); give; }
+act name(body) { give body + "!"; }
+act fib(n) { when n < 2 { give n; } give fib(n - 1) + fib(n - 2); }
+each i : 0 ~> 5 {
+    when i == 1 { skip; }
+    when i == 4 { stop; }
+    total += i;
+}
+act main() {
+    println(NAME + " " + 7 * 6, 100 / 7, -100 % 7, "a\tb");
+    println(total + touch(), total);
+    println(noret(), name("hi"), fib(20));
+    box m = map("a", 1, "b", [1, 2]);
+    m.c = 5; m["a"] += 10; m.b[1] = 9;
+    println(m.a, m.b, keys(m), has(m, "c"), type(m));
+    list[0] = 30; push(list, 4); sort(list); println(list, join(list, "-"), "abc"[1]);
+    println(0 && undefined_thing(), 1 || nope, 1 == "1", "a" < "b");
+    box s = 0; box i = 0;
+    during 1 { i += 1; when i > 100 { stop; } orwhen i % 2 == 0 { skip; } otherwise { s += i; } }
+    println(s, gcd(84, 30), is_prime(97), dec_str(dec_div(dec(10), dec(3))));
+    box keep = [];
+    each k : 0 ~> 300000 { seal x = "item" + k; when k % 1000 == 0 { push(keep, [x, k]); } }
+    println(len(keep), keep[299], gc_runs() > 0);
+    seal c = 1;
+    c = 2;
+}

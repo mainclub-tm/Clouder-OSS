@@ -1,0 +1,3 @@
+act main() {
+    seal m = map(); println(m.q);
+}

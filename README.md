@@ -1,122 +1,115 @@
-# Clouder
+# Clouder (`v27.0.1`)
 
 [![License](https://img.shields.io/badge/License-BSD_3--Clause-blue.svg)](LICENSE)
-![Release](https://img.shields.io/badge/version-beta--1.0.1.2-orange.svg)
+[![Version](https://img.shields.io/badge/version-27.0.1-orange.svg)](#)
+[![Architecture](https://img.shields.io/badge/arch-x86--64-informational.svg)](#building)
 
-**Clouder** (Clouder-OSS) is an open-source programming language exploring an alternative to **Rust** — combining a native C/C++/Assembly core, built-in garbage collection, `.cld` modules, and a lightweight standard library.
+**Clouder (Clouder-OSS)** is an open-source systems and application language with an ahead-of-time x86-64 compiler (`clouderc`), a built-in garbage collector, C/C++ runtime modules, `.cld` standard/game/API libraries, and a test suite.
 
-> **Status:** Early Beta (`beta-1.0.1.2`). Syntax, standard library APIs, and build tooling are actively evolving.
+## Highlights
 
-## Language Overview
+- **Direct native output:** `clouderc` compiles `.cld` programs to x86-64 machine code and emits COFF/ELF executables or object files (`-c`) without requiring `gcc` or `ld` at compile time.
+- **Expressive Clouder syntax:** `act` functions (block and one-line `=` forms), `box` (mutable) and `seal` (constant) bindings, `when` / `orwhen` / `otherwise`, `unless`, `each` range/collection loops (`~>`, `~>=`, `by`), `pick` pattern/range dispatch, `inside`, and `|>` pipes.
+- **Built-in runtime & GC:** Arrays, maps, strings, JSON helpers, GC stats (`gc_runs()`), and runtime error reporting.
+- **Batteries-included `.cld` libraries:** `stdlib.cld`, `game.cld` (2D game helpers), `kit.cld` (UI kit), `api.cld` (HTTP client & token helpers).
+- **Cross-platform modules:** File I/O, HTTP (`http_request`, `http_start`, `http_poll`), crypto, Unix/BSD GUI & GPU layers (`clouder_unix.c`, `clouder_ui_unix.c`, `clouder_gfx_unix.c`, `clouder_gpu_unix.cpp`, `clouder_gpu_unix.h`), and Windows UI/graphics/GPU modules (`clouder_ui.c`, `clouder_gfx.c`, `clouder_gpu.cpp`, `glass_blur.h`).
 
-- **Syntax & Bindings:** Functions via `fn`, mutable bindings via `var`, immutable bindings via `let`, range-based `for i in a..b`, `while`, and `if / else if / else`.
-- **Data Structures & Helpers:** Dynamic lists (`[]`, `push`, `pop`, `remove`, `len`), maps (`map()`, `keys`), strings, and fixed-point decimal helpers (`dec`, `dec_str`, `dec_mul`, `dec_div` with 4 fractional digits).
-- **Standard Library (`stdlib.cld`):** Math utilities (`gcd`, `lcm`, `is_prime`, `sqrt`, `clamp`), list operations (`sort`, `quick_sort`, `binary_search`, `shuffle`, `unique`), text helpers, CLI prompts (`input_int`, `confirm`, `menu`), file I/O (`read_lines`, `write_lines`, `save_map`, `load_map`), date/time formatting, and `assert`.
-- **Native & Platform Layer:**
-  - **Unix/Linux/Android (Termux):** `clouder_core.c`, `clouder_unix.c`, `clouder_ext.c`, `clouder_http.c`, `clouder_crypto.c`, `clouder_files.c`, `clouder_gc.c` -> `./clouder`.
-  - **Windows (x64):** `clouder.asm` (`ml64`), `clouder_gpu.cpp` (`cl`), `clouder_ui.c`, `clouder_gfx.c`, `clouder_ext.c`, `clouder_http.c`, `clouder_crypto.c`, `clouder_files.c`, `clouder_gc.c` -> `clouder.exe` (16 MB stack, console subsystem), plus bundled runtime DLLs in the beta archive.
-
-## Example
+## Quick Example
 
 ```clouder
-// Task list persisted to tasks.txt
-import "stdlib.cld"
+use "stdlib.cld";
 
-let FILE = "tasks.txt";
+seal FILE = "tasks.txt";
 
-fn show(tasks) {
-    if len(tasks) == 0 {
+act show(tasks) {
+    when len(tasks) == 0 {
         println("The list is empty.");
-        return 0;
+        give 0;
     }
-    for i in 0..len(tasks) { println(pad_left(i + 1, 3) + ". " + tasks[i]); }
+    each i : 0 ~> len(tasks) {
+        println(pad_left(i + 1, 3) + ". " + tasks[i]);
+    }
 }
 
-fn main() {
-    var tasks = read_lines(FILE);
-    while 1 {
-        let c = menu("Tasks " + date_text(), ["Show", "Add", "Delete", "Exit"]);
-        if c == 0 {
+act main() {
+    box tasks = read_lines(FILE);
+    during 1 {
+        seal c = menu("Tasks " + date_text(), ["Show", "Add", "Delete", "Exit"]);
+        when c == 0 {
             show(tasks);
-        } else if c == 1 {
-            let t = trim(input("New task: "));
-            if t != "" { push(tasks, t); }
-        } else if c == 2 {
+        } orwhen c == 1 {
+            seal t = trim(input("New task: "));
+            when t != "" { push(tasks, t); }
+        } orwhen c == 2 {
             show(tasks);
-            if len(tasks) > 0 {
-                let n = input_int("Number: ");
-                if n >= 1 && n <= len(tasks) { remove(tasks, n - 1); }
+            when len(tasks) > 0 {
+                seal n = input_int("Number: ");
+                when n >= 1 && n <= len(tasks) { remove(tasks, n - 1); }
             }
-        } else {
-            break;
+        } otherwise {
+            stop;
         }
         write_lines(FILE, tasks);
     }
 }
 ```
 
-## Building from Source
+## Building
 
-Clone the repository:
+### Linux / BSD (x86-64)
 
-```bash
-git clone https://github.com/mainclub-tm/Clouder-OSS.git
-cd Clouder-OSS
-```
-
-### Linux, FreeBSD, and Android (Termux) — 64-bit
-
-Requires a C11-capable compiler (`cc` / `gcc` / `clang`) and pthreads (`-ldl` is linked automatically on Linux).
+Requires `gcc`/`g++` (or `clang`), `pkg-config`, X11/OpenGL/GLX, Cairo, and Pango development headers. `http_*` features load `libcurl` at runtime via `dlopen` (including `/usr/local/lib` on FreeBSD/OpenBSD/DragonFly and `/usr/pkg/lib` on NetBSD).
 
 ```sh
-sh build.sh
+bash build_native.sh
+./clouderc todo.cld -o todo
+./todo
 ```
 
-Output binary: `./clouder`.
+### Windows (x86-64)
 
-### Windows (x64)
-
-Run inside **x64 Native Tools Command Prompt for VS** from the project folder (requires MSVC `cl`, MASM `ml64`, and `link`):
+Requires 64-bit MinGW-w64 (`gcc`, `g++`, `windres`, `ar`) in `PATH`.
 
 ```bat
-build.bat
+build_native.bat
+clouderc.exe game_demo.cld -o game_demo.exe
+game_demo.exe
 ```
 
-Output binary: `clouder.exe` (linked against `kernel32.lib` and `msvcrt.lib` with `/stack:16777216`).
+### Tests & Migration
 
-## Project Structure
-
-```text
-clouder_oss/
-├── clouder.asm              # x64 MASM assembly module (Windows build)
-├── clouder_core.c           # Core runtime (Unix/Linux build)
-├── clouder_unix.c           # Unix/Linux/Termux platform layer
-├── clouder_call.c           # Call & dispatch logic
-├── clouder_gc.c             # Garbage collector
-├── clouder_ext.c/.h         # Extension API
-├── clouder_files.c/.h       # File I/O layer
-├── clouder_crypto.c         # Cryptography
-├── clouder_http.c/.h        # HTTP networking
-├── clouder_gfx.c            # Graphics subsystem (Windows build)
-├── clouder_gpu.cpp/.h       # GPU subsystem (Windows build)
-├── clouder_ui.c             # UI subsystem (Windows build)
-├── stdlib.cld               # Standard library (math, lists, text, dec, I/O)
-├── api.cld / auth_*.cld / kit.cld / paint.cld / plus.cld / todo.cld
-├── build.sh                 # POSIX / Termux build script
-├── build.bat                # MSVC x64 build script
-├── server.js                # Companion Node.js script
-└── LICENSE                  # BSD 3-Clause License
+```sh
+sh tests/run.sh
+python3 migrate.py old_file.cld
 ```
 
-## Contributing
+## Repository Layout
 
-1. Fork the repository.
-2. Create a feature branch (`git checkout -b feat/your-feature`).
-3. Commit your changes (`git commit -m "feat: describe your change"`).
-4. Push your branch (`git push origin feat/your-feature`).
-5. Open a Pull Request.
+| Path | Role |
+| --- | --- |
+| `clouderc.c` | Compiler frontend/codegen, COFF/ELF emitter |
+| `clouder_front.c` | Lexer / tokenizer |
+| `clouder_core.c` | Core compiler/runtime support |
+| `clouder_runtime.c` | Values, operators, built-in functions |
+| `clouder_rt.c` / `clouder_rt.h` | Runtime entry point and helpers called by generated code |
+| `clouder_gc.c` | Garbage collector |
+| `clouder_files.c`, `clouder_http.c`, `clouder_crypto.c`, `clouder_ext.c` | I/O, HTTP, crypto, and extension modules |
+| `clouder_unix.c` | Unix/BSD HTTP (`libcurl`) transport layer |
+| `clouder_ui_unix.c`, `clouder_gfx_unix.c`, `clouder_gpu_unix.cpp`, `clouder_gpu_unix.h` | Linux/BSD X11 + GLX/OpenGL + Cairo/Pango UI, canvas, and 3D GPU backend |
+| `clouder_ui.c`, `clouder_gfx.c`, `clouder_gpu.cpp`, `glass_blur.h` | Windows Win32/Direct2D/Direct3D UI, canvas, and GPU/blur backend |
+| `build_native.sh` / `build_native.bat` | Native cross-platform build scripts (Linux, BSD, Windows) |
+| `stdlib.cld` | Standard library (math, lists, text, fixed-point `dec_*`, prompts, files, date/time, `assert`) |
+| `game.cld` / `GAME.md` | 2D game library and API reference |
+| `kit.cld` / `fps.cld` | UI kit and FPS benchmark |
+| `api.cld` / `auth_console.cld` / `auth_app.cld` | HTTP API client and auth examples |
+| `paint.cld` / `gallery.cld` / `messenger.cld` | Sample GUI applications |
+| `migrate.py` | Syntax migration helper |
+| `tests/` | `.cld` test suites, expected `.out` files, error cases, and `run.sh` |
+
+## Documentation
+
+See [documentation.md](documentation.md) for the Clouder language guide and module usage examples.
 
 ## License
 
-Licensed under the **BSD 3-Clause License** — see [LICENSE](LICENSE) for details.
-
+BSD 3-Clause License — see [LICENSE](LICENSE) and [LICENSE.txt](LICENSE.txt).

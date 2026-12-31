@@ -1,0 +1,59 @@
+use "../stdlib.cld"
+seal LIMIT = 10;
+/* block
+   comment */
+act twice(x) { give x * 2; }
+act loud(s) { give upper(s) + "!"; }
+act main() {
+    println(0xFF, 0b1010, 0o17, 1_000_000, 'A', '\n', "\x41\x42", true, false, null, LIMIT);
+    println(2 ** 10, -2 ** 2, 2 ** 3 ** 2, 6 & 3, 6 | 3, 6 ^ 3, ~5, 1 << 5, -32 >> 2);
+    box a = 5; a **= 2; print(a); a &= 13; print(a); a |= 6; print(a); a ^= 1; print(a); a <<= 3; print(a); a >>= 2; println(a);
+    box g = [1, 2, 3]; g[1] += 10; g[2] **= 3; g[0] = 7; println(g);
+    println(3 > 2 ? "yes" : "no", 0 ? 1 : 0 ? 2 : 3);
+    println(2 inside g, 7 inside g, "ell" inside "hello", "k" inside map("k", 1));
+    println(21.twice(), "hi".loud(), g.len(), [3,1,2].sorted().reversed());
+    box i = 0; forever { i += 1; when i == 3 { skip; } when i > 5 { stop; } print(i); } println();
+    i = 0; do { i += 1; } during i < 4; print(i); do { i -= 1; } until i == 0; println("", i);
+    repeat 3 { print("r"); } repeat 0 { print("no"); } println();
+    unless i == 1 { print("unless "); } box n = 0; until n == 3 { n += 1; } println(n);
+    each k : 1 ~>= 4 { print(k); } print(" "); each k : 0 ~> 10 by 3 { print(k); } print(" "); each k : 5 ~> 0 by -2 { print(k); } println();
+    each x : [4, 5] { print(x); } each c : "їж" { print("", c); } each key : map("a", 1, "b", 2) { print("", key); } println();
+    each ix, v : ["p", "q"] { when ix == 0 { skip; } println(ix, v); }
+    each v : 0 ~> 9 {
+        pick v {
+            is 0 -> { print("zero "); }
+            is 1, 2 -> { print("low "); }
+            is 3 ~> 5 -> { print("mid "); }
+            is 5 ~>= 7 -> { print("high "); }
+            otherwise -> { print("other "); }
+        }
+    }
+    println();
+    seal s = 3; when s == 1 { print(1); } orwhen s == 3 { print(3); } otherwise { print(9); } println();
+    box step = 1; box match = 2; step += match; println(step);
+
+    println(mod(-7, 3), div_floor(-7, 3), mod_pow(2, 100, 1000000007), popcount(255), bit_length(8));
+    println(to_base(-255, 16), from_base("101", 2), parse_int("x", -1), parse_int(" 42 "), parse_int("99999999999999999999", 5));
+    println(ord("A"), char_at("abc", 1), rfind("abcabc", "b"), "[" + trim_left("  a ") + "|" + trim_right("  a ") + "]");
+    println(center("ab", 6, "*"), zfill(-7, 4), title_case("hELLO wORLD"), swap_case("aBc"));
+    println(is_alpha("ab"), is_numeric("12"), is_alnum("a1"), is_space("  "), is_upper("AB"), is_lower("aB"));
+    println(lines("a\r\nb\n"), words("  a  b "), chars("аб"), utf8_len("привіт"));
+    println(format("{} + {} = {} {{}}", 1, 2, "three"), strip_prefix("foobar", "foo"), strip_suffix("foobar", "bar"), str_compare("a", "b"));
+    println(escape_html("<a&'\">"), url_encode("a b&ї"), url_decode("a%20b+c"), levenshtein("kitten", "sitting"));
+    println(fnv1a("a"), crc32("123456789"), csv_parse("a,\"b,\"\"c\",\n1,2\n"), csv_line(["a", "b,c", 5]));
+    seal v = [5, 1, 4];
+    println(sorted(v), v, reversed(v), first(v), last(v), take(v, 2), drop(v, 2));
+    insert(v, 1, 9); println(v, concat_arrays(v, [0]), flatten([1, [2, 3]]), chunk(v, 3), zip(v, [1, 2]), rotate(v, 1), rotate(v, -1));
+    println(product(v), median(v), union([1,2,2], [3,1]), intersect([1,2,3], [3,2]), difference([1,2,3], [2]));
+    box c = deep_copy([[1]]); push(c[0], 2); println(c, deep_equal([1, map("a", [2])], [1, map("a", [2])]));
+    box f = fill(array(3), 8); println(f); clear_items(f); println(f);
+    seal m = map("x", 1, "y", 2);
+    println(values(m), entries(m), get(m, "x", 0), get(m, "z", 0), keys(merge(m, map("z", 3))), values(invert(m)), keys(from_entries([["q", 1]])));
+    println(values(frequencies(["a", "b", "a", 1])), abs(-3), min(4, 2), max(4, 2));
+    write_file("t.tmp", "hello"); println(file_size("t.tmp"), copy_file("t.tmp", "u.tmp"), copy_file("t.tmp", "t.tmp"), read_file("u.tmp"), is_dir("."), is_dir("t.tmp"));
+    delete_file("t.tmp"); delete_file("u.tmp");
+    mkdir("d.tmp"); println(chdir("d.tmp"), path_base(cwd()), chdir(".."), rmdir("d.tmp"));
+    println(path_join("a", "b.txt"), path_base("a/b.txt"), path_dir("a/b.txt"), path_ext("a/b.txt"), platform() == "unix" || platform() == "windows", pid() > 0);
+    set_env("CLD_T", "ok"); println(env("CLD_T"), unix_time() > 1700000000, len(format_time(0, "%Y")), len(uuid4()), args());
+    eprint("to stderr", 1);
+}

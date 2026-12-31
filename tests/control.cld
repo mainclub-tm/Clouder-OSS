@@ -1,0 +1,11 @@
+box g = 0;
+act find(limit) { each i : 0 ~> 10 { during 1 { when i == limit { give i * 100; } stop; } when i == 7 { stop; } skip; } give -1; }
+each i : 0 ~> 10 { when i == 3 { skip; } when i == 8 { stop; } g += i; }
+when g > 0 { println("top", g); }
+act main() {
+    println(find(4), find(9), g);
+    box deep = 0;
+    deep = down(4900);
+    println(deep);
+}
+act down(n) { when n == 0 { give 0; } box a = [n]; give down(n - 1) + a[0]; }

@@ -1,0 +1,58 @@
+// d3.cld: minimal 3D rendering. Whole numbers, angles in degrees.
+// The camera is at (0, 0, 0) and looks along +z; y points up.
+use "game.cld";
+
+box D3_FOCAL = 600;   // bigger = narrower field of view
+box D3_CULL = 0;      // 1: skip faces that are clockwise on screen
+box D3_TRIS = [];
+
+act d3_rotate(p, ax, ay, az) {
+    box x = p[0];
+    box y = p[1];
+    box z = p[2];
+    seal y1 = (y * g_cos(ax) - z * g_sin(ax)) / 1000;
+    seal z1 = (y * g_sin(ax) + z * g_cos(ax)) / 1000;
+    seal x2 = (x * g_cos(ay) + z1 * g_sin(ay)) / 1000;
+    seal z2 = (z1 * g_cos(ay) - x * g_sin(ay)) / 1000;
+    seal x3 = (x2 * g_cos(az) - y1 * g_sin(az)) / 1000;
+    seal y3 = (x2 * g_sin(az) + y1 * g_cos(az)) / 1000;
+    give [x3, y3, z2];
+}
+
+act d3_move(p, dx, dy, dz) { give [p[0] + dx, p[1] + dy, p[2] + dz]; }
+
+// 3D point -> screen [x, y]; z must be positive
+act d3_project(p) {
+    give [g_width() / 2 + p[0] * D3_FOCAL / p[2], g_height() / 2 - p[1] * D3_FOCAL / p[2]];
+}
+
+// queues a triangle; d3_flush() draws it
+act d3_triangle(a, b, c, color) {
+    when a[2] < 1 || b[2] < 1 || c[2] < 1 { give 0; }   // no near-plane clipping
+    seal p = d3_project(a);
+    seal q = d3_project(b);
+    seal r = d3_project(c);
+    seal turn = (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+    when D3_CULL && turn >= 0 { give 0; }
+    push(D3_TRIS, [a[2] + b[2] + c[2], p, q, r, color]);
+    give 1;
+}
+
+// draws far triangles first, then empties the queue
+act d3_flush() {
+    each i : 1 ~> len(D3_TRIS) {
+        seal t = D3_TRIS[i];
+        box j = i - 1;
+        during j >= 0 {
+            when D3_TRIS[j][0] >= t[0] { stop; }
+            D3_TRIS[j + 1] = D3_TRIS[j];
+            j -= 1;
+        }
+        D3_TRIS[j + 1] = t;
+    }
+    each i : 0 ~> len(D3_TRIS) {
+        seal t = D3_TRIS[i];
+        gfx_triangle(G_CV, t[1][0], t[1][1], t[2][0], t[2][1], t[3][0], t[3][1], t[4]);
+    }
+    D3_TRIS = [];
+}
