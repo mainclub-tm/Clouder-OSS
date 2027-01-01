@@ -18,13 +18,7 @@ for %%m in (%RT_MODS%) do (
     )
 )
 
-> build\cld_compat.c (
-    echo #include "clouder_ext.h"
-    echo int cld_argc = 0;
-    echo char **cld_argv = 0;
-    echo const CldEntry std_functions[] = { { 0, 0, 0, 0 } };
-)
-gcc %CFLAGS% -c build\cld_compat.c -o build\cld_compat.o || exit /b 1
+gcc %CFLAGS% -c clouder_std.c -o build\clouder_std.o || exit /b 1
 
 gcc %CFLAGS% -c "src\platform\win32\clouder_ui.c" -o "build\clouder_ui.o" || exit /b 1
 gcc %CFLAGS% -c "src\platform\win32\clouder_gfx.c" -o "build\clouder_gfx.o" || exit /b 1
@@ -38,6 +32,6 @@ gcc %CFLAGS% "src\compiler\clouderc.c" build\libclouder.a -o "build\clouderc.exe
 
 copy /y "build\clouderc.exe" "clouderc.exe" >nul 2>&1
 
-del /q build\*.o build\libclouder.a build\cld_compat.c 2>nul
+del /q build\*.o build\libclouder.a 2>nul
 echo OK: build\clouderc.exe
 endlocal

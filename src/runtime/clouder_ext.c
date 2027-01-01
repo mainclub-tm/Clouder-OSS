@@ -112,6 +112,14 @@ void cld_post(Event e) {
             if (strcmp(e.kind, "wheel") == 0) { last->key += e.key; return; }
         }
     }
+    /* one pending tick per timer is enough */
+    if (strcmp(e.kind, "timer") == 0) {
+        int i;
+        for (i = 0; i < q_count; i++) {
+            Event *old = &queue[(q_head + i) % QUEUE];
+            if (old->key == e.key && strcmp(old->kind, "timer") == 0) { cld_free(e.text); return; }
+        }
+    }
     if (q_count == QUEUE) {                 /* drop the oldest */
         cld_free(queue[q_head].text);
         q_head = (q_head + 1) % QUEUE;
@@ -386,7 +394,9 @@ FN(f_wait) {
         i64 left;
         ui_pump();
         if (!q_count) net_check();
-        if (!q_count) http_check();
+        /* always: animation timers may keep the queue busy for good, and a
+         * finished request must not wait for it to run empty */
+        http_check();
         if (q_count) break;
         left = ms < 0 ? 10 : end - ticks();
         if (ms >= 0 && left <= 0) { ret_int(out, 0); return; }

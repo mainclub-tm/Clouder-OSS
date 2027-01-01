@@ -1,19 +1,23 @@
 #ifndef CLOUDER_GPU_H
 #define CLOUDER_GPU_H
 
+#ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#ifdef _WIN32
 typedef struct CldGpuCanvas {
     HWND hwnd;
     void *impl;
 } CldGpuCanvas;
+#endif
 
 typedef struct GpuImage {
     void *texture;
@@ -24,6 +28,8 @@ typedef struct GpuImage {
     int h;
 } GpuImage;
 
+/* the rest is the Direct2D back end; Unix has its own in clouder_gpu_unix.h */
+#ifdef _WIN32
 void gpu_scale(int dpi);
 int  gpu_hardware(void);
 void gpu_forget(GpuImage *m);
@@ -44,6 +50,7 @@ void gpu_glass(HWND h, float x, float y, float w, float ht, float r);
 int  gpu_3d(HWND h, const int *in, unsigned count);
 void gpu_image(HWND h, GpuImage *m, float x, float y, float w, float ht, float r, int alpha, int mode);
 void gpu_icon(HWND h, GpuImage *m, float x, float y, float size, unsigned rgb);
+#endif
 
 #ifdef __cplusplus
 }

@@ -1,4 +1,4 @@
-use "../game.cld"
+use "../lib/game.cld"
 
 act main() {
     println(g_sin(0), " ", g_sin(30), " ", g_sin(90), " ", g_sin(270), " ", g_cos(180));

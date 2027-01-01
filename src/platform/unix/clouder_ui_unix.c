@@ -3,6 +3,7 @@
 #include <X11/keysym.h>
 #include <X11/Xatom.h>
 #include <X11/cursorfont.h>
+#include <locale.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,9 +26,11 @@ typedef struct {
     int anchor_l, anchor_r, anchor_t, anchor_b;
     Cursor cursor_arrow, cursor_hand;
     CldXCanvas gpu;
+    XIC ic;                     /* turns key presses into typed text */
 } XItem;
 
 static Display *dpy;
+static XIM xim;
 static Atom wm_delete, xa_clipboard, xa_targets, xa_utf8;
 static XItem items[MAX_ITEMS];
 static int started, dpi = 96;
@@ -36,12 +39,19 @@ static void x_start(void) {
     if (started) return;
     started = 1;
     XInitThreads();
+    setlocale(LC_CTYPE, "");    /* the input method follows the user's locale */
     dpy = XOpenDisplay(NULL);
     if (!dpy) die("ui: cannot open X11 display", 0);
     wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", False);
     xa_clipboard = XInternAtom(dpy, "CLIPBOARD", False);
     xa_targets = XInternAtom(dpy, "TARGETS", False);
     xa_utf8 = XInternAtom(dpy, "UTF8_STRING", False);
+    XSetLocaleModifiers("");
+    xim = XOpenIM(dpy, 0, 0, 0);
+    if (!xim) {                 /* the configured input method is not running */
+        XSetLocaleModifiers("@im=none");
+        xim = XOpenIM(dpy, 0, 0, 0);
+    }
     gpu_unix_scale(dpi);
 }
 
@@ -65,6 +75,36 @@ static void post_ev(const char *kind, int id, int x, int y, int key) {
     e.y = y;
     e.key = key;
     cld_post(e);
+}
+
+/* event "char", key = Unicode code, the same as WM_CHAR on Windows */
+static void post_chars(XItem *it, XKeyEvent *key, int id) {
+    char small[64], *buf = small;
+    KeySym ks;
+    Status status = 0;
+    int n, i = 0;
+    if (it->ic) {
+        n = Xutf8LookupString(it->ic, key, buf, sizeof small, &ks, &status);
+        if (status == XBufferOverflow) {
+            buf = malloc((size_t)n);
+            if (!buf) return;
+            n = Xutf8LookupString(it->ic, key, buf, n, &ks, &status);
+        }
+        if (status != XLookupChars && status != XLookupBoth) n = 0;
+    } else {                    /* no input method: Latin-1 only */
+        n = XLookupString(key, buf, sizeof small, &ks, 0);
+    }
+    while (i < n) {
+        unsigned char c = (unsigned char)buf[i++];
+        int code = c, more = 0;
+        if (it->ic && c >= 0xC0) {
+            more = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            code = c & (0x3F >> more);
+            while (more-- > 0 && i < n) code = (code << 6) | (buf[i++] & 0x3F);
+        }
+        post_ev("char", id, 0, 0, code);
+    }
+    if (buf != small) free(buf);
 }
 
 static int spawn_player(const char *cmd, const char *path) {
@@ -97,6 +137,7 @@ void ui_pump(void) {
     while (XPending(dpy)) {
         XEvent ev;
         XNextEvent(dpy, &ev);
+        if (XFilterEvent(&ev, None)) continue;   /* taken by the input method */
         int id = find_id(ev.xany.window);
         if (ev.type == ClientMessage && (Atom)ev.xclient.data.l[0] == wm_delete) {
             post_ev("close", id, 0, 0, 0);
@@ -120,10 +161,19 @@ void ui_pump(void) {
         } else if (ev.type == MotionNotify) {
             if (id && items[id].moves)
                 post_ev("mousemove", id, ev.xmotion.x, ev.xmotion.y, (ev.xmotion.state & Button1Mask) ? 1 : 0);
+        } else if (ev.type == FocusIn || ev.type == FocusOut) {
+            if (id && items[id].ic) {
+                if (ev.type == FocusIn) XSetICFocus(items[id].ic);
+                else XUnsetICFocus(items[id].ic);
+            }
         } else if (ev.type == KeyPress) {
-            KeySym ks = XLookupKeysym(&ev.xkey, 0);
-            if (ks == XK_Return) post_ev("enter", id, 0, 0, 13);
-            post_ev("key", id, 0, 0, (int)ks);
+            /* an input method sends finished text with keycode 0 */
+            if (ev.xkey.keycode) {
+                KeySym ks = XLookupKeysym(&ev.xkey, 0);
+                if (ks == XK_Return) post_ev("enter", id, 0, 0, 13);
+                post_ev("key", id, 0, 0, (int)ks);
+            }
+            if (id) post_chars(&items[id], &ev.xkey, id);
         }
     }
     for (int i = 1; i < MAX_ITEMS; i++) {
@@ -165,12 +215,15 @@ FN(f_window) {
     XSetWMProtocols(dpy, win, &wm_delete, 1);
     XSelectInput(dpy, win, ExposureMask | StructureNotifyMask | KeyPressMask |
                  ButtonPressMask | ButtonReleaseMask | PointerMotionMask | FocusChangeMask);
+    XIC ic = xim ? XCreateIC(xim, XNInputStyle, XIMPreeditNothing | XIMStatusNothing,
+                             XNClientWindow, win, XNFocusWindow, win, (char *)NULL) : 0;
     XMapWindow(dpy, win);
     XFlush(dpy);
 
     memset(&items[id], 0, sizeof items[id]);
     items[id].kind = K_WINDOW;
     items[id].win = win;
+    items[id].ic = ic;
     items[id].w = w;
     items[id].h = h;
     items[id].anchor_l = 1;
@@ -336,6 +389,7 @@ FN(f_close) {
         gpu_unix_drop(&items[id].gpu);
         if (items[id].cursor_arrow) XFreeCursor(dpy, items[id].cursor_arrow);
         if (items[id].cursor_hand) XFreeCursor(dpy, items[id].cursor_hand);
+        if (items[id].ic) XDestroyIC(items[id].ic);
         XDestroyWindow(dpy, items[id].win);
         XFlush(dpy);
         memset(&items[id], 0, sizeof items[id]);

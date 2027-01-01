@@ -47,7 +47,7 @@ FN(f_text_width) {
     ret_int(out, (i64)(w + F(2) / 3 + 0.999f));
 }
 
-#define MAX_IMAGES 1024
+#define MAX_IMAGES 4096
 typedef struct { GpuImage gpu; unsigned *pixels; char *path; int w, h; i64 limit; } Image;
 static Image images[MAX_IMAGES];
 
@@ -103,6 +103,41 @@ FN(f_image) {
                    (float)OPT(6, 0), (int)OPT(7, 255), (int)OPT(8, 0));
     ret_int(out, 0);
 }
+/* gfx_image_mix(canvas, first, second, t, x, y, w, h): t 0..256 goes from the
+ * first picture to the second one; both must have the same size */
+static Image *image_by_id(i64 id) {
+    if (id < 1 || id > MAX_IMAGES || !images[id - 1].pixels) die("gfx: no such image", 0);
+    return &images[id - 1];
+}
+FN(f_image_mix) {
+    static unsigned *buf;
+    static size_t room;
+    Image *a = image_by_id(INT(1)), *b = image_by_id(INT(2));
+    i64 mix = INT(3);
+    unsigned m = mix < 0 ? 0 : mix > 256 ? 256 : (unsigned)mix;
+    GpuImage g = { 0 };
+    size_t i, n = (size_t)a->w * a->h;
+    if (a->w != b->w || a->h != b->h) die("gfx_image_mix: pictures differ in size", 0);
+    if (n > room) {
+        free(buf);
+        buf = malloc(n * 4);
+        if (!buf) die("out of memory", 0);
+        room = n;
+    }
+    for (i = 0; i < n; i++) {          /* premultiplied pixels: two channels at a time */
+        unsigned p = a->pixels[i], q = b->pixels[i];
+        unsigned low = (((p & 0xFF00FF) * (256 - m) + (q & 0xFF00FF) * m) >> 8) & 0xFF00FF;
+        unsigned high = (((p >> 8) & 0xFF00FF) * (256 - m) + ((q >> 8) & 0xFF00FF) * m) & 0xFF00FF00;
+        buf[i] = low | high;
+    }
+    g.pixels = buf;
+    g.w = a->w;
+    g.h = a->h;
+    gpu_unix_image(CANVAS, &g, F(4), F(5), F(6), F(7), 0, 255, 1);
+    gpu_unix_forget(&g);
+    ret_int(out, 0);
+}
+
 FN(f_icon) {
     i64 id = INT(1);
     if (id < 1 || id > MAX_IMAGES || !images[id - 1].pixels) die("gfx: no such image", 0);
@@ -133,6 +168,6 @@ const CldEntry gfx_functions[] = {
     { "gfx_text", f_text, 8, 10 },          { "gfx_text_width", f_text_width, 3, 4 },
     { "img_load", f_img_load, 1, 2 },       { "img_free", f_img_free, 1, 1 },
     { "img_size", f_img_size, 1, 1 },       { "gfx_image", f_image, 6, 9 },
-    { "ui_dark", f_dark, 2, 2 },
+    { "ui_dark", f_dark, 2, 2 },            { "gfx_image_mix", f_image_mix, 8, 8 },
     { 0, 0, 0, 0 }
 };

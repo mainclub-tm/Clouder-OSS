@@ -1,4 +1,4 @@
-use "../stdlib.cld"
+use "../lib/stdlib.cld"
 seal LIMIT = 10;
 /* block
    comment */

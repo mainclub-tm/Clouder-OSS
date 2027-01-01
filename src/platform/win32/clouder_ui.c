@@ -176,6 +176,18 @@ static LRESULT CALLBACK canvas_proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         if (items[id].moves) post("mousemove", id, x, y, (wp & MK_LBUTTON) ? 1 : 0);
         return 0;
     case WM_MOUSEWHEEL: post("wheel", id, 0, 0, GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA); return 0;
+    case WM_CHAR: {                 /* typed text: event "char", key = Unicode code */
+        static int high;
+        int code = (int)wp;
+        if (code >= 0xD800 && code < 0xDC00) { high = code; return 0; }   /* first half of an emoji */
+        if (code >= 0xDC00 && code < 0xE000) {
+            if (!high) return 0;
+            code = 0x10000 + ((high - 0xD800) << 10) + (code - 0xDC00);
+        }
+        high = 0;
+        post("char", id, 0, 0, code);
+        return 0;
+    }
     case WM_GETDLGCODE: return DLGC_WANTALLKEYS;
     }
     return DefWindowProcW(h, msg, wp, lp);

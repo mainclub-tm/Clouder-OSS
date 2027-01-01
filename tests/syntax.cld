@@ -1,5 +1,5 @@
 // нові можливості: труба |>, функції в один рядок, діапазони
-use "../stdlib.cld"
+use "../lib/stdlib.cld"
 
 act twice(x) = x * 2;
 act add(a as int, b as int) gives int = a + b;

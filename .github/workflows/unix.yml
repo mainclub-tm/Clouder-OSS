@@ -8,7 +8,8 @@ jobs:
         cc: [gcc, clang]
     steps:
       - uses: actions/checkout@v4
-      - run: CC=${{ matrix.cc }} sh build.sh && sh tests/run.sh
+      - run: sudo apt-get update && sudo apt-get install -y libx11-dev libgl-dev libcairo2-dev libpango1.0-dev libssl-dev pkg-config
+      - run: CC=${{ matrix.cc }} sh scripts/build_native.sh && sh tests/run.sh
   bsd:
     runs-on: ubuntu-latest
     strategy:
@@ -20,16 +21,16 @@ jobs:
       - if: matrix.os == 'freebsd'
         uses: vmactions/freebsd-vm@v1
         with:
-          run: sh build.sh && sh tests/run.sh
+          run: sh scripts/build_native.sh && sh tests/run.sh
       - if: matrix.os == 'openbsd'
         uses: vmactions/openbsd-vm@v1
         with:
-          run: sh build.sh && sh tests/run.sh
+          run: sh scripts/build_native.sh && sh tests/run.sh
       - if: matrix.os == 'netbsd'
         uses: vmactions/netbsd-vm@v1
         with:
-          run: sh build.sh && sh tests/run.sh
+          run: sh scripts/build_native.sh && sh tests/run.sh
       - if: matrix.os == 'dragonflybsd'
         uses: vmactions/dragonflybsd-vm@v1
         with:
-          run: sh build.sh && sh tests/run.sh
+          run: sh scripts/build_native.sh && sh tests/run.sh

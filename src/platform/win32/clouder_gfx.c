@@ -168,7 +168,7 @@ FN(f_text_width) {
 
 /* ---------------------------------------------------------- images */
 
-#define MAX_IMAGES 1024
+#define MAX_IMAGES 4096
 typedef struct { GpuImage gpu; unsigned *pixels; char *path; UINT w, h; i64 limit; } Image;
 static Image images[MAX_IMAGES];
 
@@ -323,6 +323,39 @@ FN(f_image) {
     ret_int(out, 0);
 }
 
+/* gfx_image_mix(canvas, first, second, t, x, y, w, h): t 0..256 goes from the
+ * first picture to the second one; both must have the same size */
+FN(f_image_mix) {
+    static unsigned *buf;
+    static size_t room;
+    Image *a = image_of(INT(1)), *b = image_of(INT(2));
+    i64 mix = INT(3);
+    unsigned m = mix < 0 ? 0 : mix > 256 ? 256 : (unsigned)mix;
+    GpuImage g = { 0 };
+    size_t i, n = (size_t)a->w * a->h;
+    long long since = prof_now();
+    if (a->w != b->w || a->h != b->h) die("gfx_image_mix: pictures differ in size", 0);
+    if (n > room) {
+        free(buf);
+        buf = malloc(n * 4);
+        if (!buf) die("out of memory", 0);
+        room = n;
+    }
+    for (i = 0; i < n; i++) {          /* premultiplied pixels: two channels at a time */
+        unsigned p = a->pixels[i], q = b->pixels[i];
+        unsigned low = (((p & 0xFF00FF) * (256 - m) + (q & 0xFF00FF) * m) >> 8) & 0xFF00FF;
+        unsigned high = (((p >> 8) & 0xFF00FF) * (256 - m) + ((q >> 8) & 0xFF00FF) * m) & 0xFF00FF00;
+        buf[i] = low | high;
+    }
+    g.pixels = buf;
+    g.w = (int)a->w;
+    g.h = (int)a->h;
+    gpu_image(CANVAS, &g, F(4), F(5), F(6), F(7), 0, 255, 1);
+    gpu_forget(&g);
+    prof_add(0, since);
+    ret_int(out, 0);
+}
+
 /* ui_dark(window, on): dark title bar (Windows 10 2004 and newer) */
 FN(f_dark) {
     HWND h = ui_window_handle(INT(0));
@@ -399,7 +432,7 @@ FN(f_glass) {
 const CldEntry gfx_functions[] = {
     { "ui_date", f_date, 2, 2 },
     { "ui_window_mode", f_window_mode, 2, 2 }, { "ui_caption", f_caption, 3, 3 }, { "gfx_icon", f_icon, 6, 6 },
-    { "gfx_glass", f_glass, 6, 6 }, { "gfx_triangle", f_triangle, 8, 9 }, { "d3d_draw", f_d3d, 2, 2 },
+    { "gfx_glass", f_glass, 6, 6 }, { "gfx_image_mix", f_image_mix, 8, 8 }, { "gfx_triangle", f_triangle, 8, 9 }, { "d3d_draw", f_d3d, 2, 2 },
     { "gfx_rect", f_rect, 7, 8 },           { "gfx_gradient", f_gradient, 8, 9 },
     { "gfx_border", f_border, 7, 9 },       { "gfx_shadow", f_shadow, 7, 8 },
     { "gfx_circle", f_circle, 5, 6 },       { "gfx_line", f_line, 6, 8 },

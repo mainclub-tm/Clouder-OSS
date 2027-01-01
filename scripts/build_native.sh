@@ -37,13 +37,7 @@ for m in $RT_MODS; do
     fi
 done
 
-cat <<'EOF' > build/cld_compat.c
-#include "clouder_ext.h"
-int cld_argc = 0;
-char **cld_argv = 0;
-const CldEntry std_functions[] = { { 0, 0, 0, 0 } };
-EOF
-gcc $CFLAGS -c build/cld_compat.c -o build/cld_compat.o
+gcc $CFLAGS -c clouder_std.c -o build/clouder_std.o
 
 gcc $CFLAGS -c "src/platform/unix/clouder_unix.c" -o "build/clouder_unix.o"
 gcc $GFX_CFLAGS -c "src/platform/unix/clouder_ui_unix.c" -o "build/clouder_ui_unix.o"
@@ -57,5 +51,5 @@ gcc $CFLAGS "src/compiler/clouderc.c" build/libclouder.a -o "build/clouderc" \
 
 ln -sf build/clouderc clouderc
 
-rm -f build/*.o build/libclouder.a build/cld_compat.c
+rm -f build/*.o build/libclouder.a
 echo "OK: build/clouderc ($OS)"

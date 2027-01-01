@@ -113,6 +113,8 @@ act kit_next() {
             stop;
         } orwhen k == "wheel" {
             KIT_WHEEL += e.key;
+        } orwhen k == "char" {
+            stop;                          // one typed letter per frame
         } orwhen k == "key" {
             KIT_KEY = e.key;
             stop;
